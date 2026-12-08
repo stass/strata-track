@@ -25,8 +25,8 @@ module Track
 
     def run(argv)
       case argv
-      in [] then out.print(View.new(world_model).tick)
-      in ["show", id] then out.print(View.new(world_model).show(symbol(id)))
+      in [] then out.print(world_view.tick)
+      in ["show", id] then out.print(world_view.show(symbol(id)))
       in ["-h" | "--help"] then out.print(USAGE)
       in ["add" | "drop", *] then write(Edits.parse(argv))
       else raise UsageError, "#{argv.first}: unknown command; track --help gives the usage"
@@ -72,18 +72,18 @@ module Track
       raise Refusal, "adapter #{relative}: no such file in the main worktree #{main}"
     end
 
-    # The store's model joined with the world, for the tick and show.
-    def world_model
+    # The store's model joined with the world, shown by the tick and show.
+    # A gate whose verdict the adapter fails to give is unknown, with the
+    # adapter's reason shown beside it: no gate hides the others.
+    def world_view
       database = Rules.database(store.read, name: store.facts_path)
       gates = database.rows(:held, by: :gate).map(&:name).uniq
-      facts = World::Facts.new(
-        criteria:,
-        refs: git.refs(adapter.trunk),
-        worktrees: worktrees.drop(1),
-        verdicts: gates.map { |gate| adapter.verdict(gate).then { World::Verdict.new(gate:, state: _1, commit: _2) } },
-        now:
-      )
-      Rules.model(database.with(*World.rows(Rules::PROGRAM, facts)), name: store.facts_path)
+      trunk = adapter.trunk
+      given = gates.to_h { |gate| [gate, adapter.verdict(gate)] }
+      verdicts = given.map { |gate, (state, commit)| World::Verdict.new(gate:, state:, commit:) }
+      reasons = given.transform_values(&:last).reject { _2.empty? }
+      facts = World::Facts.new(criteria:, refs: git.refs(trunk), worktrees: worktrees.drop(1), verdicts:, now:)
+      View.new(Rules.model(database.with(*World.rows(Rules::PROGRAM, facts)), name: store.facts_path), reasons:)
     end
 
     # One write: the edits applied to the store's text under its lock and

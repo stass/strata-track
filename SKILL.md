@@ -122,7 +122,9 @@ Hold an item by its gate while the gate runs:
 `track add held item=X by=gate name=GATE` (the item needs a branch). The
 adapter turns GATE into a verdict; the tick shows `passed` only when the
 gate passed at the branch's current tip, `outdated` when the branch
-moved since, and `running`, `failed` or `missing` otherwise.
+moved since, and `running`, `failed` or `missing` otherwise. A gate the
+adapter cannot give a verdict for shows as `unknown (no verdict: REASON)`
+on its own line; the rest of the tick is unaffected.
 
 ## What the store must never hold
 

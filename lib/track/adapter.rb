@@ -15,6 +15,17 @@ module Track
     DEFAULT_TRUNK = "main"
     STATES = %i[passed failed running missing].freeze
     STRING_BYTES = 65_536
+    NOTE_CHARS = 200
+
+    # A Refusal that is the adapter's own, with its reason alone.
+    class Failure < Refusal
+      attr_reader :reason
+
+      def initialize(path, reason)
+        @reason = reason
+        super("adapter #{path}: #{reason}")
+      end
+    end
 
     # The adapter of the file at path, or the core's defaults without one.
     def initialize(path = nil)
@@ -53,15 +64,20 @@ module Track
       criteria
     end
 
+    # [state, commit, note]: the gate's verdict, or :unknown with the
+    # adapter's reason as the note when it gave none. A failure to give
+    # one is the gate's alone; it never refuses the run.
     def verdict(gate)
-      result = call(:verdict, gate) { return [:unknown, ""] }
+      result = call(:verdict, gate) { return [:unknown, "", ""] }
 
       case result
       in [Symbol => state, String => commit] if STATES.include?(state)
-        [state, string(commit, "commit")]
+        [state, string(commit, "commit"), ""]
       else
         refuse("verdict(#{gate.inspect}) returned #{result.inspect[0, 80]}, not [STATE, COMMIT]")
       end
+    rescue Failure => e
+      [:unknown, "", e.reason.slice(0, NOTE_CHARS)]
     end
 
     private
@@ -87,7 +103,18 @@ module Track
     rescue Track::Error
       raise
     rescue StandardError, ScriptError => e
-      refuse(e.message.lines.first.to_s.chomp)
+      refuse(first_line(e))
+    end
+
+    # What the adapter said, as one line of valid UTF-8; it never fails,
+    # whatever the exception's message is.
+    def first_line(error)
+      text = begin
+        error.message.to_s
+      rescue StandardError
+        error.class.name.to_s
+      end
+      text.dup.force_encoding(Encoding::UTF_8).scrub.lines.first.to_s.chomp
     end
 
     def string(value, what)
@@ -99,6 +126,6 @@ module Track
       text
     end
 
-    def refuse(message) = raise(Refusal, "adapter #{path}: #{message}")
+    def refuse(message) = raise(Failure.new(path, message))
   end
 end

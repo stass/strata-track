@@ -119,9 +119,14 @@ Where the design left a detail open, the core takes the simplest reading:
   dropped`); closed ideas are listed.
 * git resolves the trunk as `refs/heads/TRUNK`, so a tag of the same name
   changes nothing.
-* As the design says, an adapter that raises in `verdict` refuses the
-  whole tick, so one gate hold whose name the adapter rejects hides every
-  view until the hold is dropped.
+* A departure from the design, decided since: an adapter that raises in
+  `verdict`, or returns it out of shape, makes that one gate `unknown`
+  rather than refusing the tick. The tick shows the gate on its own line
+  with the first line of the reason, cut to 200 characters (`gate NAME:
+  unknown (no verdict: ...)`), and the rest is as usual. Nothing the
+  world says hides every view, and no result is made up. The adapter's
+  other failures (`trunk`, `criteria`, the file itself) still refuse the
+  run. The design's adapter and error-table rows await this change.
 
 ## Development
 

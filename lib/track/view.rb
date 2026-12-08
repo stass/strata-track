@@ -13,8 +13,10 @@ module Track
     TITLE_COLUMN = 49
     HOLDERS = %i[agent gate user].freeze
 
-    def initialize(model)
+    # reasons maps a gate to why the adapter gave it no verdict.
+    def initialize(model, reasons: {})
       @model = model
+      @reasons = reasons
       @shown = {}
     end
 
@@ -110,7 +112,9 @@ module Track
       [*fresh.flat_map { line(_1) }, *(named.empty? ? [] : ["  #{named.join(', ')}"])]
     end
 
-    def gates = model.rows(:gating).flat_map { entry(_1.item, "gate #{_1.gate}: #{_1.is}#{stale(_1.item)}") }
+    def gates = model.rows(:gating).flat_map { entry(_1.item, "gate #{_1.gate}: #{_1.is}#{why(_1.gate)}#{stale(_1.item)}") }
+
+    def why(gate) = @reasons.key?(gate) ? " (no verdict: #{@reasons[gate]})" : ""
 
     def to_gate = model.rows(:to_gate).flat_map { entry(_1.item, "branch #{_1.branch}") }
 

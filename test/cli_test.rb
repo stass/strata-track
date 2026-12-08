@@ -129,13 +129,48 @@ class CLITest < Minitest::Test
     assert_equal("gate #{gate}: outdated", verdict.("commit: #{'0' * 40}\ngate: passed\n"))
     verdict.(nil)
     File.symlink(File.join(@tmp, "elsewhere"), File.join(gate, "gate.out"))
-    status, _, err = track
-    assert_equal(1, status)
-    assert_match(/\Atrack: adapter .*adapter.rb: /, err)
+    assert_match(/\Agate #{Regexp.escape(gate)}: unknown \(no verdict: .+\)\z/, track![/^Gates\n.*?^    (gate [^\n]*)/m, 1])
+  end
+
+  # Fault: let a raising verdict refuse the tick; show the gate as
+  # passed, or running, instead of unknown; leave the reason unescaped.
+  def test_a_verdict_that_raises_makes_that_gate_unknown
+    File.write(File.join(@repo, "tools", "adapter.rb"), <<~RUBY)
+      module TrackAdapter
+        def self.verdict(gate) = gate == "bad" ? raise("no luck \\e[31mred\\nsecond line") : [:running, ""]
+      end
+    RUBY
+    git("branch", "ba")
+    git("branch", "bb")
+    track!(*%w[add item id=a title=A + add branch item=a name=ba + add held item=a by=gate name=bad
+               + add item id=b title=B + add branch item=b name=bb + add held item=b by=gate name=good])
+    status, out, err = track
+    assert_equal([0, ""], [status, err])
+    assert_match(/^Gates\n(.*\n)*?    gate bad: unknown \(no verdict: no luck \\x1B\[31mred\)$/, out)
+    assert_match(/^    gate good: running$/, out)
+    assert_equal(0, track("show", "a")[0])
+  end
+
+  # Fault: build the reason with a plain String#lines on the message.
+  def test_an_odd_verdict_failure_is_still_one_gate
+    File.write(File.join(@repo, "tools", "adapter.rb"), <<~RUBY)
+      module TrackAdapter
+        def self.verdict(gate) = gate == "binary" ? raise("bad \\xFF byte".b) : [:bogus, ""]
+      end
+    RUBY
+    git("branch", "ba")
+    git("branch", "bb")
+    track!(*%w[add item id=a title=A + add branch item=a name=ba + add held item=a by=gate name=binary
+               + add item id=b title=B + add branch item=b name=bb + add held item=b by=gate name=shape])
+    status, out, err = track
+    assert_equal([0, ""], [status, err])
+    assert_match(/gate binary: unknown \(no verdict: bad \u{FFFD} byte\)$/, out)
+    assert_match(/gate shape: unknown \(no verdict: verdict\("shape"\) returned /, out)
   end
 
   # Fault: compare the paths without resolving them.
   def test_the_store_is_never_inside_a_worktree
+
     inside = File.join(@repo, "store")
     Dir.mkdir(inside)
     git("config", "track.store", inside)
