@@ -1,0 +1,13 @@
+# Work that belongs to no one area, and the milestones' exit criteria.
+
+criterion(id: "beta", milestone: "1.0").
+criterion(id: "docs", milestone: "1.0").
+
+item(id: :release_notes, title: "write the 1.0 release notes", severity: :low) {
+  serves(criterion: "docs").
+  needs(on: :streaming_parser).
+}
+
+item(id: :license_check, title: "which license the bundled fonts carry", severity: :medium) {
+  asks(question: "Ship the fonts under OFL-1.1, or drop them from the package?").
+}

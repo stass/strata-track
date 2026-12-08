@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Stanislav Sedov <stas@deglitch.com>
+# frozen_string_literal: true
+
+require "fileutils"
+require "minitest/autorun"
+require "stringio"
+require "tmpdir"
+require "track"
+require_relative "../examples/extension/tools/track_plan"
+
+# The tracker on fixture projects it writes (track/*.dl, and for the
+# extension docs/plan.md and docs/track/*.dl), so the file checks and the
+# glob run as they do in a project; and on the two example projects.
+# Each constraint has a case that it refuses and a seeded fault, planted
+# in a copy of track.dl, that must let the case pass.
+class TrackTest < Minitest::Test
+  EXAMPLES = File.expand_path("../examples", __dir__)
+  RULES = File.read(Track::RULES)
+
+  def setup = @root = Dir.mktmpdir("track")
+  def teardown = FileUtils.remove_entry(@root)
+
+  def write(relative, text)
+    path = File.join(@root, relative)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.binwrite(path, text)
+  end
+
+  # The fixture project with these facts files only.
+  def project(facts, dir: "track")
+    FileUtils.rm_rf(File.join(@root, dir))
+    FileUtils.mkdir_p(File.join(@root, dir))
+    facts.each { |name, text| write("#{dir}/#{name}", text) }
+    @root
+  end
+
+  def refusal(facts, **options)
+    assert_raises(Track::Error) { Track.check(root: project(facts), **options) }.message
+  end
+
+  def item(id, body = "", severity: :medium) = "item(id: :#{id}, title: \"#{id}\", severity: :#{severity}) {\n#{body}}\n"
+  def idea(name, verdict) = "  idea(name: :#{name}, claim: \"c\", verdict: :#{verdict}, evidence: \"e\").\n"
+
+  def run_command(arguments, facts, **options)
+    out = StringIO.new
+    err = StringIO.new
+    status = Track.main(arguments, root: project(facts), out:, err:, **options)
+    [status, out.string, err.string]
+  end
+
+  def test_the_examples_hold
+    assert_equal 0, Track.main([], root: File.join(EXAMPLES, "project"), out: StringIO.new, err: $stderr)
+    model = Track.check(root: File.join(EXAMPLES, "extension"), facts: "docs/track", extension: TrackPlan::EXTENSION)
+    assert_equal [%w[docs 0.2], %w[stream 0.2]], model.rows(:criterion).map { [_1.id, _1.milestone] }
+  end
+
+  def test_dangling_values
+    assert_match(%r{track/a\.dl:2:\d+: .*criterion is not in its domain}, refusal({ "a.dl" => item(:a, "  serves(criterion: \"x\").\n") }))
+    assert_match(/on is not in its domain/, refusal({ "a.dl" => item(:a, "  needs(on: :b).\n") }))
+    assert_match(/severity is not in its domain/, refusal({ "a.dl" => item(:a, severity: :urgent) }))
+  end
+
+  def test_duplicates
+    assert_match(/item holds 2 rows for id: :a/, refusal({ "a.dl" => item(:a), "b.dl" => item(:a, severity: :low) }))
+    assert_match(/asks holds 2 rows/, refusal({ "a.dl" => item(:a, "  asks(question: \"x\").\n  asks(question: \"y\").\n") }))
+    assert_match(/idea holds 2 rows/, refusal({ "a.dl" => item(:a, idea(:h1, :refuted) + idea(:h1, :untested)) }))
+  end
+
+  CYCLE = { "a.dl" => "item(id: :a, title: \"a\", severity: :low) { needs(on: :b). }\n" \
+                      "item(id: :b, title: \"b\", severity: :low) { needs(on: :c). }\n" \
+                      "item(id: :c, title: \"c\", severity: :low) { needs(on: :a). }\n" }.freeze
+  def self.needing(as) = { "a.dl" => "item(id: :a, title: \"a\", severity: :low) { needs(on: :old). }\n" \
+                                     "item(id: :old, title: \"o\", severity: :low) { closed(as: :#{as}, note: \"n\"). }\n" }.freeze
+
+  def test_needs_cycle_and_needs_gone
+    assert_match(/constraint needs_cycle holds/, refusal(CYCLE))
+    assert_match(/constraint needs_gone holds/, refusal(self.class.needing(:dropped)))
+    assert_match(/constraint needs_gone holds/, refusal(self.class.needing(:superseded)))
+    assert_equal [:a], Track.check(root: project(self.class.needing(:done))).rows(:ready).map(&:item)
+  end
+
+  # Each seed replaces one line of track.dl. Its facts, which the true
+  # rules refuse, then pass; or the relation named, whose rows the true
+  # rules give as shown, then gives other rows.
+  SEEDS = [
+    ["after(item:, on:) if after(item:, on: mid), needs(item: mid, on:).", "", CYCLE],
+    ["gone(item:) if closed(item:, as: :dropped).", "", needing(:dropped)],
+    ["gone(item:) if closed(item:, as: :superseded).", "", needing(:superseded)],
+    ["severity: severity) lone per id.", "severity: severity).",
+     { "a.dl" => "item(id: :a, title: \"a\", severity: :low).\n", "b.dl" => "item(id: :a, title: \"b\", severity: :low).\n" }],
+    ["title: string, severity: severity)", "title: string, severity: symbol)",
+     { "a.dl" => "item(id: :a, title: \"a\", severity: :urgent).\n" }],
+    ["relation body(item: item, text: string) lone per item.", "relation body(item: item, text: string).",
+     { "a.dl" => "item(id: :a, title: \"a\", severity: :low) { body(text: \"x\"). body(text: \"y\"). }\n" }],
+    ["note: string) lone per item.", "note: string).",
+     { "a.dl" => "item(id: :a, title: \"a\", severity: :low) { closed(as: :done, note: \"x\"). closed(as: :done, note: \"y\"). }\n" }],
+    ["relation asks(item: item, question: string) lone per item.", "relation asks(item: item, question: string).",
+     { "a.dl" => "item(id: :a, title: \"a\", severity: :low) { asks(question: \"x\"). asks(question: \"y\"). }\n" }],
+    ["evidence: string) lone per (item, name).", "evidence: string).",
+     { "a.dl" => "item(id: :a, title: \"a\", severity: :low) {\n" \
+                 "  idea(name: :h1, claim: \"c\", verdict: :refuted, evidence: \"e\").\n" \
+                 "  idea(name: :h1, claim: \"d\", verdict: :refuted, evidence: \"e\").\n}\n" }],
+    ["relation criterion(id: string, milestone: string) lone per id.", "relation criterion(id: string, milestone: string).",
+     { "a.dl" => "criterion(id: \"c\", milestone: \"1.0\"). criterion(id: \"c\", milestone: \"2.0\").\n" }],
+    ["hopeful(item:) if idea(item:, verdict: :confirmed).", "",
+     { "a.dl" => "item(id: :a, title: \"a\", severity: :low) { idea(name: :h, claim: \"c\", verdict: :confirmed, evidence: \"\"). }\n" },
+     :out_of_ideas, []],
+    ["on_user(item:, question:) if open(item:), asks(item:, question:).", "on_user(item:, question:) if asks(item:, question:).",
+     { "a.dl" => "item(id: :a, title: \"a\", severity: :low) { asks(question: \"q\"). closed(as: :done, note: \"n\"). }\n" },
+     :on_user, []],
+    ["hopeful(item:) if idea(item:, verdict: :untested).", "",
+     { "a.dl" => "item(id: :a, title: \"a\", severity: :low) { idea(name: :h, claim: \"c\", verdict: :untested, evidence: \"\"). }\n" },
+     :out_of_ideas, []],
+    ["holds_up(item: on, milestone:) if holds_up(item:, milestone:), waits(item:, on:).", "",
+     { "a.dl" => "criterion(id: \"c\", milestone: \"1.0\").\n" \
+                 "item(id: :a, title: \"a\", severity: :low) { serves(criterion: \"c\"). needs(on: :b). }\n" \
+                 "item(id: :b, title: \"b\", severity: :low).\n" },
+     :holds_up, %i[a b]]
+  ].freeze
+
+  def test_seeded_faults_in_the_rules
+    SEEDS.each do |line, replacement, facts, relation, truth|
+      assert_includes RULES, line
+        project(facts)
+      seeded = -> { with_rules(RULES.sub(line, replacement)) { Track.check(root: @root) } }
+      if relation
+        assert_equal truth, Track.check(root: @root).rows(relation).map(&:item).sort, line
+        refute_equal truth, seeded.call.rows(relation).map(&:item).sort, line
+      else
+        assert_raises(Track::Error, line) { Track.check(root: @root) }
+        seeded.call
+      end
+    end
+  end
+
+  # The block run with Track::RULES naming a file of the given rules.
+  def with_rules(text)
+    original = Track::RULES
+    path = File.join(@root, "seeded.dl")
+    File.write(path, text)
+    swap_rules(path)
+    yield
+  ensure
+    swap_rules(original)
+  end
+
+  def swap_rules(path)
+    Track.send(:remove_const, :RULES)
+    Track.const_set(:RULES, path)
+  end
+
+  def test_views
+    facts = { "a.dl" => "criterion(id: \"c\", milestone: \"1.0\"). criterion(id: \"d\", milestone: \"1.0\").\n" +
+                        item(:ready_one) + item(:blocked, "  needs(on: :base).\n  serves(criterion: \"c\").\n") +
+                        item(:base, "  asks(question: \"q\").\n") +
+                        item(:stuck, idea(:h1, :refuted) + idea(:h2, :inconclusive)) +
+                        item(:hopeful, idea(:h1, :refuted) + idea(:h2, :untested)) }
+    model = Track.check(root: project(facts))
+    assert_equal %i[hopeful ready_one stuck], model.rows(:ready).map(&:item).sort
+    assert_equal %i[base blocked], model.rows(:holds_up, milestone: "1.0").map(&:item).sort
+    assert_equal ["d"], model.rows(:unserved).map(&:criterion)
+    assert_equal [:stuck], model.rows(:out_of_ideas).map(&:item)
+  end
+
+  def test_item_view_prints_the_body_and_extension_relations
+    facts = { "a.dl" => item(:a, "  see(path: \"doc.md\").\n  body(text: \"\"\"\n    one\n\n    two\n    \"\"\").\n") }
+    status, out, = run_command(["a"], facts, extension: Track::Extension.new(rules: "relation see(item: item, path: string)."))
+    assert_equal 0, status
+    assert_equal "a medium a\nstate: open\nsee: doc.md\n\n  one\n\n  two\n", out
+  end
+
+  def test_project_files_only
+    outside = Dir.mktmpdir("outside")
+    File.write(File.join(outside, "x.dl"), item(:a))
+    refused = ->(name) { assert_equal "track: #{name} is not a regular file of the project", assert_raises(Track::Error) { Track.check(root: @root) }.message }
+    project({})
+    write("x.dl", item(:a))
+    assert_equal "track: ../x.dl is not a regular file of the project",
+                 assert_raises(Track::Error) { Track.read(File.join(@root, "track"), "../x.dl") }.message
+    File.symlink(File.join(outside, "x.dl"), File.join(@root, "track/x.dl"))
+    refused.("track/x.dl")
+    File.unlink(File.join(@root, "track/x.dl"))
+    File.mkfifo(File.join(@root, "track/f.dl"))
+    refused.("track/f.dl")
+    FileUtils.rm_r(File.join(@root, "track"))
+    File.symlink(outside, File.join(@root, "track"))
+    assert_equal "track: track is not a directory of the project", assert_raises(Track::Error) { Track.check(root: @root) }.message
+  ensure
+    FileUtils.remove_entry(outside)
+  end
+
+  def test_dot_files_are_skipped_and_extension_findings_escaped_whole
+    forging = Track::Extension.new(findings: ->(_model, _root) { ["one\nforged: line"] })
+    status, _, err = run_command([], { "a.dl" => item(:a) }, extension: forging)
+    assert_equal [1, "one<U+000A>forged: line\n"], [status, err]
+    File.symlink("nowhere", File.join(@root, "track/.#a.dl"))
+    assert_equal [:a], Track.check(root: @root).rows(:ready).map(&:item)
+  end
+
+  def test_bad_utf8_and_a_hostile_file_name
+    assert_equal "track: track/a.dl is not valid UTF-8", refusal({ "a.dl" => "# \xff\n".b })
+    message = refusal({ "a\n\e[2Jb.dl" => "item(\n" })
+    assert_equal 1, message.lines.size
+    assert_includes message, "track/a<U+000A><U+001B>[2Jb.dl"
+  end
+
+  def test_printed_fields_are_escaped
+    status, out, = run_command([], { "a.dl" => "item(id: :a, title: \"one\\ntwo\\rthree\", severity: :low) { asks(question: \"\u202Eq\"). }\n" })
+    assert_equal 0, status
+    assert_includes out, "  a low one<U+000A>two<U+000D>three\n    <U+202E>q\n"
+    _, _, err = run_command(["x\ty"], { "a.dl" => item(:a) })
+    assert_equal "track: no item x<U+0009>y\n", err
+  end
+
+  def test_a_finding_prints_no_view_and_usage
+    status, out, err = run_command([], { "a.dl" => item(:a, "  needs(on: :a).\n") })
+    assert_equal [1, ""], [status, out]
+    assert_match(/needs_cycle/, err)
+    assert_equal [2, "", "usage: track [ID]\n"], run_command(%w[a b], {})
+    assert_equal [2, "", "usage: track [ID]\n"], run_command(%w[--help], {})
+  end
+
+  PLAN = "## 0.2: First\n\n**Exit criteria.**\n\n* **wifi.** Wi-Fi works,\n  over two lines.\n* **doom.** Doom starts.\n\n" \
+         "After the list.\n\n* **stray.** a bold item after it\n"
+
+  def plan_check(facts, plan: PLAN)
+    write("docs/plan.md", plan)
+    Track.check(root: project(facts, dir: "docs/track"), facts: "docs/track", extension: TrackPlan::EXTENSION)
+  end
+
+  def test_the_extension
+    assert_equal %w[doom wifi], plan_check({}).rows(:criterion).map(&:id).sort
+    refused = ->(facts, **options) { assert_raises(Track::Error) { plan_check(facts, **options) }.message }
+    assert_match(/a facts source may not state criterion/, refused.({ "a.dl" => "criterion(id: \"x\", milestone: \"0.2\").\n" }))
+    assert_equal "docs/plan.md:7: an exit criterion without a keyword in a list that has them",
+                 refused.({}, plan: PLAN.sub("**doom.** ", ""))
+    assert_equal "track: nowhere.md is not a regular file of the project (see of a)",
+                 refused.({ "a.dl" => item(:a, "  see(path: \"nowhere.md#x\").\n") })
+  end
+end

@@ -1,0 +1,15 @@
+#!/usr/bin/env ruby
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Stanislav Sedov <stas@deglitch.com>
+# frozen_string_literal: true
+
+# The project's tracker command: the stock tracker over docs/track/*.dl,
+# with the criteria read from docs/plan.md and the see relation
+# (track_plan.rb). Strata's and the tracker's lib directories are on
+# Ruby's load path.
+
+require "track"
+require_relative "track_plan"
+
+exit Track.main(ARGV, root: File.expand_path("..", __dir__), facts: "docs/track",
+                      extension: TrackPlan::EXTENSION, out: $stdout, err: $stderr)

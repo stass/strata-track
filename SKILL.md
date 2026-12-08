@@ -1,132 +1,88 @@
 ---
 name: track
-description: Keep a project's working state in the work tracker (`track`) so nothing is lost to context compaction - issues and every idea about them with its test, agents and gates and what each holds, branches waiting on a gate, questions to the user, promises, dependencies, and exit criteria nobody holds. Use at every loop tick of a long-running session, whenever an idea, a finding, a promise or a question to the user comes up, and in every brief that starts an agent.
+description: Read and update a project's work tracker, the Strata facts in its track/*.dl files - open work, what each item waits on, the exit criterion it serves, every idea tried about an issue with its verdict and evidence, and questions to the user. Use when choosing what to work on, when work is added, finished, dropped or re-planned, when an idea about an issue is tested, and when a question for the user comes up.
 ---
 
 # The work tracker
 
-`track` keeps what a long session must not forget in a store outside the
-project's tree, and prints it as a **tick**: the views a set of rules
-derives from the store and from what git, the clock and the project's
-adapter say at that moment. Nothing derived is stored, so no answer goes
-stale. Read the tick; do not keep a second list in your head or in notes.
+The project's open work is Datalog facts in `track/*.dl` (or the
+directory its own tracker command names, such as `docs/track`). The
+facts are the whole tracker: there is no other store, and the only way
+to change it is to edit those files, in the same commit as the work.
+`track` checks them and prints what follows from them.
 
-## Setting up
+## Reading
 
-Once per clone:
+Run `track` from the project's root (or the project's own command, such
+as `tools/track`):
 
-```
-mkdir -p ~/some-history-repo/track          # outside every worktree
-git config track.store ~/some-history-repo/track   # an absolute path
-git config track.adapter path/to/adapter.rb        # optional, relative to the main worktree
-```
+* **ready** is what can be worked on now: open, waiting on nothing,
+  asking nothing. Pick from the top; it is sorted by severity.
+* **on the user** lists each question waiting on the user. Ask it; do
+  not work around it.
+* **holds up M** is everything between milestone M and its exit: the
+  items serving its criteria and every open item they wait on.
+* **unserved criteria** are criteria no open item works toward. Either
+  one is met (its own tests say so) or an item is missing.
+* **out of ideas** are investigations where every idea came out refuted
+  or inconclusive. They need a new idea, not another run.
 
-The store directory must exist and must not lie inside any worktree of
-the repository; `track` refuses otherwise. Without an adapter the trunk
-is `main`, there are no exit criteria and every gate's verdict is
-`unknown`. Run the main worktree's copy of `track` from every worktree.
-
-## Everything is an item
-
-An issue, an idea, a piece of work, a workstream, a question to the user
-and a promise are all items: `add item id=NAME title="one line"`. What
-makes an item one or the other is a fact about it:
-
-* `under item=X of=Y`: X belongs to Y (an idea to its issue, work to its
-  idea or stream).
-* `test item=X by="what settles it"`: X is an idea; its title is the
-  claim.
-* `held item=X by=agent|gate|user name=N`: who has it now.
-* `needs item=X on=Y`: X cannot go on until Y is met.
-* `branch item=X name=B`, then `complete item=X` when the work on B is
-  finished and ready for a gate.
-* `promised item=X` (and `due item=X at=YYYY-MM-DD`).
-* `serves item=X criterion=C`, `met criterion=C by=EVIDENCE`,
-  `current milestone=M`.
-
-An item with no state is open. Closing gives it one state, always with
-evidence (a record path or a commit, never "done" alone):
-
-| State | For | A dependency on it |
-| --- | --- | --- |
-| `deferred` | any; the evidence says until when | waits |
-| `done` | work | met |
-| `dropped` | any; the evidence is the reason | broken |
-| `superseded` | any; also `add replaced item=X by=Y` | broken |
-| `confirmed` | idea | met |
-| `implemented` | idea; the evidence is the commit | met |
-| `refuted` | idea | broken |
-| `inconclusive` | idea | broken |
-
-Closed items stay. Reopen by dropping the state: `track drop state item=X`.
+`track ID` prints one item whole: its state, what it needs, what needs
+it, its question, its ideas with evidence, and its body. Read it before
+starting the item. Anything else, grep the `.dl` files.
 
 ## Writing
 
+Edit the `.dl` files by hand; there is no write command. Keep each item
+in one block in the file of its area:
+
 ```
-track add RELATION COLUMN=VALUE... [+ add|drop ...]...   one write, checked once
-track drop RELATION COLUMN=VALUE...                       retracts every matching row
-track show ID                                             one item, what is under it and what needs it
+item(id: :slow_parse, title: "a 10 MB input takes 4 s to parse", severity: :high) {
+  serves(criterion: "beta").
+  needs(on: :profiler_build).
+  idea(name: :h1, claim: "the lexer copies each token",
+       verdict: :refuted, evidence: "profile 2026-12-01: copies are 3% of the time").
+  body(text: """
+    What is known, why it matters, where to look. Plain prose; quotes,
+    backslashes and # need no escaping inside a text block.
+    """).
+}
 ```
 
-A time column left out is now; a `serves` or `met` row's `text` left out
-is the criterion's current wording. A write that breaks a rule is refused
-whole and changes nothing.
+* **Add** an item when work needs a fact only the tracker can state: it
+  waits on other work, serves an exit criterion, carries ideas, or asks
+  the user. Ids are lower-case symbols unique across all files.
+* **Close** it with `closed(as: :done, note: "...")` in the commit that
+  finishes it; `:dropped` or `:superseded` with why when it will not be
+  done. Never delete a closed item: its ideas are the record of what was
+  tried. An open item may not need a dropped or superseded one; re-plan
+  it first.
+* **Ideas**: add one as `:untested` before testing it, then set its
+  verdict (`:confirmed`, `:refuted`, `:inconclusive`, `:implemented`) and
+  its evidence: where the result is recorded, never the data itself.
+* **Questions**: `asks(question: "...")`, one per item, phrased so the
+  user can answer it alone. When answered, remove the `asks` and record
+  the answer in the body or in the work.
+* **Criteria** are the project's: stated in a facts file, or read by the
+  project's command from its plan, in which case a facts file cannot
+  state one. Do not invent a criterion to make `serves` pass.
 
-## The loop
+Run `track` after every edit. It prints nothing but the findings when
+the facts break a rule (an unknown item or criterion, a value outside
+its set, a duplicate, a cycle of `needs`, an open item needing dropped
+work); fix them before committing. A finding names the facts file, line and
+column, or, for a duplicate or a constraint, the rule it breaks and the
+key or ids involved.
 
-1. **Read `track` at every tick**, Issues, Ready and On the user first.
-   Act on what it shows: test an untested idea, answer what waits on the
-   user, gate what is in To gate, land what passed, close what landed or
-   is gone, check stale agents.
-2. **Record an issue as an item, and each idea about it as an item with
-   a test under it, the moment the idea comes up**, before anyone tests
-   it:
-   ```
-   track add item id=slow_calls title="File calls take 50 times Linux's"
-   track add item id=stat_cost title="The stat is most of a call" \
-       + add under item=stat_cost of=slow_calls \
-       + add test item=stat_cost by="call times before and after removing the stat"
-   ```
-3. **Settle an idea with evidence**: `track add state item=stat_cost
-   is=refuted by="record R, 134.8 to 129.8 us"`. When every idea of an
-   issue has failed, the tick marks it `needs ideas`.
-4. **Never retry a refuted idea without saying why**: reopen it with the
-   reason in a new test, or add a new idea whose title names the
-   difference.
-5. **Record a promise or a question to the user as an item at once**:
-   `add item id=q1 title="..." + add held item=q1 by=user name=chat`, and
-   when the user answers, drop the hold and give the item a state.
+## What the facts never hold
 
-## Briefing an agent
+Who is working on what right now, which branch or gate is running, and
+anything else that changes by the minute: it would be stale on every
+checkout but one. Logs and raw data stay out too; evidence points at
+where they are kept.
 
-Every brief that starts an agent names the item it holds, a name for
-this start only (never reused: `legs-1`, then `legs-2`), and the exact
-write that ends its hold. Start it with
-`track add held item=X by=agent name=legs-1`, and tell it:
+## Briefing another agent
 
-* add an idea under its issue the moment it has one, and an item for
-  each finding it leaves open;
-* before handing back, end the hold in one write that names it:
-  * finished work on a branch: `track drop held item=X name=legs-1 + add complete item=X`
-  * a settled idea, or work without a branch:
-    `track drop held item=X name=legs-1 + add state item=X is=STATE by=EVIDENCE`
-  * unfinished: `track drop held item=X name=legs-1`
-
-If the session handed the item to someone else meanwhile, the agent's
-drop matches nothing and its write is refused, so a cut-off agent cannot
-close work it no longer holds.
-
-## Gates
-
-Hold an item by its gate while the gate runs:
-`track add held item=X by=gate name=GATE` (the item needs a branch). The
-adapter turns GATE into a verdict; the tick shows `passed` only when the
-gate passed at the branch's current tip, `outdated` when the branch
-moved since, and `running`, `failed` or `missing` otherwise. A gate the
-adapter cannot give a verdict for shows as `unknown (no verdict: REASON)`
-on its own line; the rest of the tick is unaffected.
-
-## What the store must never hold
-
-No secrets, no private host names (name a host by its role), and nothing
-quoted or paraphrased from sources whose license the project keeps out.
+Name the item id and tell it to run `track ID` first, to record each
+idea it tests as an `idea` fact with its verdict and evidence, and to
+close or re-plan the item in the commit that does the work.

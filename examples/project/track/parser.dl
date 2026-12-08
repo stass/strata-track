@@ -1,0 +1,23 @@
+# Work on the parser.
+
+item(id: :streaming_parser, title: "parse input as a stream, not whole", severity: :high) {
+  serves(criterion: "beta").
+  needs(on: :slow_parse).
+  body(text: """
+    Large inputs are read whole before parsing starts, so memory grows
+    with the input. A streaming reader keeps one buffer.
+
+    The cursor type already exists; only the reader changes.
+    """).
+}
+
+item(id: :slow_parse, title: "a 10 MB input takes 4 s to parse", severity: :high) {
+  idea(name: :h1, claim: "the lexer copies each token",
+       verdict: :refuted, evidence: "profile 2026-12-01: copies are 3% of the time").
+  idea(name: :h2, claim: "the error recovery rescans each line",
+       verdict: :untested, evidence: "").
+}
+
+item(id: :old_lexer, title: "replace the table-driven lexer", severity: :low) {
+  closed(as: :superseded, note: "the streaming parser brings its own lexer").
+}

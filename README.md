@@ -1,141 +1,212 @@
 # strata-track
 
-A work tracker for long-running development sessions, kept outside any
-conversation so that nothing is lost when a session's context is
-summarized. Its centre is the loop by which work is done: an issue, the
-ideas about it, the test that settles each idea, the idea's state and its
-evidence, and the work that carries out an idea that held. Around that
-loop it keeps who holds what, what waits on what, what waits on the user,
-which branches wait on a gate, what was promised, and which exit criteria
-of the current milestone nobody has taken.
+A work tracker that is a few Datalog files in your project. Each piece of
+open work is an **item**, written as [Strata](https://github.com/stass/ruby-strata)
+facts in a `.dl` file beside the code it concerns: its title and
+severity, what it waits on, which exit criterion it serves, the ideas
+tried about it and how each came out, the question it puts to the user,
+and a prose body. A rules file derives the views from those facts, and a
+read-only `track` command checks them and prints the views.
 
-It is a set of rules in [Strata](https://github.com/stass/ruby-strata)'s
-Datalog (`track.dl`), a command (`exe/track`) and a store format, usable
-in any git project with Ruby and Strata alone. `SKILL.md` teaches a
-Claude Code session the workflow. The full design is erXos's
-`docs/design-tracker.md`; this file summarizes it.
+It answers, from any checkout:
+
+* what can be worked on now: open, waiting on nothing, asking nothing;
+* what waits on the user, with the question;
+* what holds up a milestone: the open items serving its exit criteria,
+  and every open item they wait on;
+* which exit criteria no open item serves;
+* which investigations have run out of ideas.
+
+The facts are the tracker. A commit that adds, closes or re-plans work
+edits the facts in the same commit, so the commit is the update and the
+project's history is the journal. Nothing else stores tracker state, so
+nothing can disagree with it. There is no write command, no store
+outside the project, no lock and no configuration, and the tracker knows
+nothing of git or any other version control: it reads files.
+
+`SKILL.md` teaches a coding agent (Claude Code, or any agent that reads
+skill files) to read and update the items.
 
 ## Install
 
-Put Strata's `lib` directory on Ruby's load path (install the
-`strata-datalog` gem, or set `RUBYLIB`), then in the project:
+strata-track needs Ruby 3.2 or later and Strata at commit `d8d9953` or
+later, which brought the text blocks the item bodies use.
 
 ```
-git config track.store /absolute/path/to/a/store/directory
-git config track.adapter path/to/adapter.rb     # optional
+git clone https://github.com/stass/ruby-strata
+git clone <this repository> strata-track
+export RUBYLIB=$PWD/ruby-strata/lib:$PWD/strata-track/lib
+ln -s $PWD/strata-track/exe/track ~/bin/track
 ```
 
-The store directory must exist and lie outside every worktree of the
-repository. Link `SKILL.md` into `~/.claude/skills/track/` to give Claude
-Code sessions the workflow.
+Then, in a project, make a `track/` directory at its root and put `.dl`
+files in it. Run `track` from the project's root.
 
-The tests were last run against Strata commit
-`ca3bf784e630d5e6e94245d15c4730175d3c1c2b` and Ruby 4.0.
+To give an agent the workflow, link `SKILL.md` as a skill, for Claude
+Code `~/.claude/skills/track/SKILL.md`, and add one line to the
+project's agent instructions: "A commit that adds, closes or re-plans
+tracked work edits `track/` in the same commit."
 
-## How it works
+## The facts
 
-Everything is an **item**: an issue, an idea, a piece of work, a
-workstream, a question to the user, a promise. What it is follows from
-facts about it (`under`, `test`, `held`, `promised`), and the only status
-ever written is its **state**, from one closed set: `deferred`, `done`,
-`dropped`, `superseded`, `confirmed`, `implemented`, `refuted`,
-`inconclusive`. An item with no state is open. Closed items stay, with
-their evidence, so a refuted idea stays visible to everything that
-depended on it, and reopening is dropping the state.
-
-Everything else (held, blocked, ready, to gate, landed, gone, untested,
-stale, overdue, needs ideas, unheld criteria) is a view: a rule of
-`track.dl` over the store and over facts read fresh at every run from git
-(`for-each-ref`, `worktree list`), the clock and the adapter. Nothing
-derived is stored.
+`track/*.dl` holds the facts, one file per area of the project (`parser.dl`,
+`release.dl`); the file an item sits in means nothing to the rules, and
+ids are unique across all files. One block per item keeps everything
+about it together, and keeps a merge conflict, when there is one, to a
+hunk. Inside a block each fact takes the item's id as its first column
+(Strata's blocks, R21 of its LANGUAGE.md).
 
 ```
-track                          print the tick
-track show ID                  print one item, everything under it and
-                               everything that needs it, closed ones included
-track EDIT [+ EDIT]...         apply the edits as one write
+# track/parser.dl
+criterion(id: "beta", milestone: "1.0").
 
-EDIT is one of
-  add RELATION COLUMN=VALUE...   state one row
-  drop RELATION COLUMN=VALUE...  retract every row that matches
+item(id: :streaming_parser, title: "parse input as a stream, not whole", severity: :high) {
+  serves(criterion: "beta").
+  needs(on: :slow_parse).
+  body(text: """
+    Large inputs are read whole before parsing starts, so memory grows
+    with the input. A streaming reader keeps one buffer.
+    """).
+}
+
+item(id: :slow_parse, title: "a 10 MB input takes 4 s to parse", severity: :high) {
+  idea(name: :h1, claim: "the lexer copies each token",
+       verdict: :refuted, evidence: "profile 2026-12-01: copies are 3% of the time").
+  idea(name: :h2, claim: "the error recovery rescans each line",
+       verdict: :untested, evidence: "").
+  asks(question: "May the parser drop error recovery for inputs over 1 MB?").
+}
 ```
 
-A write runs under the store's lock: it reads `facts.dl`, applies the
-edits in order, checks the result once and, only when the check finds
-nothing, writes the store relations to `facts.dl.new` and renames it over
-`facts.dl`. A refused write changes nothing. Exit status: 0 on success, 1
-on a refusal, 2 on a usage error.
+| Fact | Meaning | At most |
+|---|---|---|
+| `item(id:, title:, severity:)` | the item; severity is `:critical`, `:high`, `:medium` or `:low` | one per id |
+| `body(text:)` | prose: why, what is known, where to look; a text block (`"""`) keeps it readable | one per item |
+| `needs(on:)` | the item waits until that item is closed | |
+| `serves(criterion:)` | the item is work toward that exit criterion | |
+| `asks(question:)` | the item waits on the user's answer | one per item |
+| `idea(name:, claim:, verdict:, evidence:)` | an idea about the item; verdict `:untested`, `:confirmed`, `:refuted`, `:inconclusive` or `:implemented` | one per name |
+| `closed(as:, note:)` | the item is closed `:done`, `:dropped` or `:superseded`, with why | one per item |
+| `criterion(id:, milestone:)` | an exit criterion of a milestone (a string id, so `first-boot` works) | one per id |
 
-## The adapter
+A closed item stays, with its note and its ideas, so what was tried
+remains visible; git, not the tracker, forgets. Evidence names where a
+result is recorded (a log, a report, a commit); it is text for a reader
+and nothing opens it.
 
-A project tells the core where its exit criteria and gate verdicts come
-from in a Ruby file defining a module `TrackAdapter` with up to three
-methods; a missing one takes the default.
+## The check
 
-| Method | Returns | Default |
-| --- | --- | --- |
-| `trunk` | the branch work lands on | `"main"` |
-| `criteria(show)` | `[[id, milestone, location, text], ...]`, one for each exit criterion; `show.call(path)` gives a file's text on the trunk | `[]` |
-| `verdict(gate)` | `[state, commit]`, `state` one of `:passed`, `:failed`, `:running`, `:missing`, `commit` the commit the gate tested or `""` | `[:unknown, ""]` |
+`track` checks the facts before it prints anything, and prints only the
+findings when there are any (exit status 1):
 
-The adapter is plain Ruby that depends on neither the core nor Strata. It
-is loaded from the main worktree, into a namespace of its own; whatever
-it raises or returns out of shape, an `exit` it calls and a stack it
-overflows, is a refusal naming it. A criterion is
-joined on the first 16 hexadecimal digits of the SHA-256 of its text with
-whitespace runs made one space, so rewrapping it changes nothing and
-changing a word shows it as `changed`.
+* a value outside its closed set or naming no item or criterion
+  (Strata's `Dangling`), and more rows than "at most" allows
+  (`Duplicate`); a `Dangling` finding or a parse error names the facts
+  file, line and column, while a `Duplicate` names the rule of
+  `track.dl` it breaks and the duplicated key;
+* `needs_cycle`: an item that waits, through any chain, on itself, so it
+  could never become ready;
+* `needs_gone`: an open item that needs a dropped or superseded one,
+  which would otherwise turn ready as if what it needed had been done.
 
-`examples/adapter.rb` is a small working adapter: criteria from
-`criteria.txt` on the trunk, and a gate's verdict from the `gate.out`
-summary in the gate's log directory (`commit: SHA` first, a line per
-step, `gate: passed` last).
+## The views
 
-## Choices this implementation makes
+```
+track          the views
+track ID       one item: title, state, criteria, what it needs and each
+               one's state, what needs it, its question, its ideas, any
+               extension relation, and its body
+```
 
-Where the design left a detail open, the core takes the simplest reading:
+`track` prints, one line per item (`id severity title`, by severity and
+then id): **on the user** (with each question), **ready**, **holds up**
+each milestone, **unserved criteria** and **out of ideas** (open, has
+ideas, none untested, confirmed or implemented). Any other question is
+answered by reading or grepping the facts.
 
-* `git config` is read once per run (`git config --get-regexp`), a fourth
-  git process beside the three the design counts for a tick; the count
-  does not grow with the store.
-* A criterion's digest also trims whitespace at both ends.
-* A `serves` or `met` row that names a criterion the adapter does not
-  give is refused even when its `text` is given explicitly.
-* `track.adapter` must resolve, through any links, to a file inside the
-  main worktree.
-* Strata's database takes facts text without a source name, so a parse
-  error or finding in the store is reported with the store's path put in
-  place of Strata's `(text)`; a finding on a row a write added is located
-  at `edit`.
-* The tick's line layout follows the design's example: ids in a column
-  of 19, statuses to column 49, and a later section naming an item
-  already printed as `id: detail`.
-* A store row of a world relation (`milestone`, `criterion`, `ref`,
-  `worktree`, `verdict`, `clock`) is refused, naming its line, rather than
-  joined with what the world says.
-* A write loads the adapter only when a row needs a criterion's text, so
-  a broken adapter blocks no other write; criterion ids the adapter gives
-  twice are refused.
-* Closed work under an issue is one count per state (`2 done, 1
-  dropped`); closed ideas are listed.
-* git resolves the trunk as `refs/heads/TRUNK`, so a tag of the same name
-  changes nothing.
-* A departure from the design, decided since: an adapter that raises in
-  `verdict`, or returns it out of shape, makes that one gate `unknown`
-  rather than refusing the tick. The tick shows the gate on its own line
-  with the first line of the reason, cut to 200 characters (`gate NAME:
-  unknown (no verdict: ...)`), and the rest is as usual. Nothing the
-  world says hides every view, and no result is made up. The adapter's
-  other failures (`trunk`, `criteria`, the file itself) still refuse the
-  run. A `Track::Error` the adapter raises itself, and an `exit` it
-  calls, are its own failure like any other; only an error of the git
-  command the core ran for `show` passes through as the core's.
+Every line printed, findings and refusals included, is escaped: each
+control character, format character (bidirectional overrides included),
+line or paragraph separator, filler and variation selector becomes
+`<U+XXXX>`, and each byte of invalid UTF-8 `<0xXX>`, so no title, body or
+file name can drive the terminal or forge a line. A body prints one line
+of output for each of its lines.
+
+## Reading the project
+
+The command reads `track.dl` from its own installation and, from the
+project, only regular files inside it: each entry of the facts directory
+whose name ends in `.dl`, and what an extension reads with `Track.read`.
+Each component of a path is checked with `lstat`, and the file is opened
+without following a link, so a symbolic link anywhere on the path, a
+special file, or a path component that is empty, `.` or `..` is refused,
+`track: PATH is not a regular file of the project`, and not skipped;
+only a name starting with a dot, such as an editor's lock file, is
+skipped. The file opened must be the one `lstat` saw.
+Files must be valid UTF-8.
+
+## The extension point
+
+Some facts belong to one project: where its milestones' criteria are
+written, or a relation of its own with a check of its own. A project
+adds them with a command of its own, a few lines that call `Track.main`
+with an extension:
+
+```ruby
+Track::Extension.new(
+  rules: "relation see(item: item, path: string).",   # Strata rules text
+  statements: ->(root) { [...] },                       # rows, built with Track.fact
+  findings: ->(model, root) { [...] }                   # one line per finding
+)
+```
+
+Each part is optional. `rules` adds declarations and rules to
+`track.dl`; a relation declared there with an `item` column, stated in
+the facts, prints in `track ID` as `see: docs/design-parser.md`.
+`statements` returns rows the project derives from its own files; they
+enter the program beside the rules, so no facts file may state their
+relation (Strata's R23): a project whose criteria come from its plan
+cannot have a facts file invent one. `findings` runs the project's own
+checks on the checked model and returns one line per finding, which
+fails the check as a rule's finding does; each finding is escaped
+whole, so a line feed in one cannot start a forged line. Either callable refuses by
+raising `Track::Error`, and reads project files with `Track.read(root,
+path)`, which applies the rules above.
+
+[examples/extension](examples/extension) is erXos's tracker in this
+form: `tools/track_plan.rb` reads the criteria from the keywords of
+`docs/plan.md`'s exit-criteria lists (`* **stream.** ...`), refusing a
+keyed list with a criterion that lost its keyword, and adds `see`, a
+link from an item to the document it concerns, whose target must be a
+file of the project (erXos runs its own link checker there). Its
+`tools/track` is the whole command:
+
+```ruby
+require "track"
+require_relative "track_plan"
+
+exit Track.main(ARGV, root: File.expand_path("..", __dir__), facts: "docs/track",
+                      extension: TrackPlan::EXTENSION, out: $stdout, err: $stderr)
+```
+
+`facts:` names the facts directory when it is not `track`.
+
+## Examples
+
+* [examples/project](examples/project): the stock command over
+  `track/*.dl`, criteria stated as facts. Run `track` in it.
+* [examples/extension](examples/extension): criteria from a plan, and
+  the `see` relation. Run `tools/track` in it.
 
 ## Development
 
 ```
 rake check     # the tests and the ASCII-only check; STRATA_LIB names Strata's lib
 ```
+
+The tests run against fixture projects. Each constraint has a case and
+a seeded fault, planted in a copy of `track.dl`, that must make the case
+pass; the library's own refusals (escaping, the link and `..` checks,
+the extension's findings) were checked by planting faults by hand.
 
 ## License
 

@@ -7,11 +7,12 @@
 # ruby-strata beside this repository.
 
 STRATA = ENV.fetch("STRATA_LIB", File.expand_path("../ruby-strata/lib", __dir__))
-SOURCES = FileList["Rakefile", "track.dl", "exe/*", "lib/**/*.rb", "examples/*.rb", "test/*.rb"]
+SOURCES = FileList["Rakefile", "track.dl", "exe/*", "lib/**/*.rb", "test/*.rb",
+                   "examples/**/*.dl", "examples/**/*.rb", "examples/extension/tools/track"]
 
 desc "Run the tests"
 task :test do
-  ruby "-w", "-I", STRATA, "-Ilib", "-Itest", "-e", 'Dir["test/*_test.rb"].sort.each { require "./#{_1}" }'
+  ruby "-w", "-I", STRATA, "-Ilib", "-e", 'Dir["test/*_test.rb"].sort.each { require "./#{_1}" }'
 end
 
 desc "Check that the source files are ASCII"
