@@ -179,12 +179,13 @@ class CLITest < Minitest::Test
           when "quits" then exit 3
           when "mine" then raise Track::Refusal, "the adapter's refusal"
           when "deep" then raise SystemStackError, "stack level too deep"
+          when "odd" then [Object.new.tap { |o| def o.inspect = raise("no inspect") }]
           else [:running, ""]
           end
         end
       end
     RUBY
-    edits = %w[quits mine deep good].flat_map do |name|
+    edits = %w[quits mine deep odd good].flat_map do |name|
       git("branch", "b#{name}")
       ["+", "add", "item", "id=#{name}", "title=T", "+", "add", "branch", "item=#{name}", "name=b#{name}",
        "+", "add", "held", "item=#{name}", "by=gate", "name=#{name}"]
@@ -195,6 +196,7 @@ class CLITest < Minitest::Test
     assert_match(/^    gate quits: unknown \(no verdict: called exit with status 3\)$/, out)
     assert_match(/^    gate mine: unknown \(no verdict: the adapter's refusal\)$/, out)
     assert_match(/^    gate deep: unknown \(no verdict: stack level too deep\)$/, out)
+    assert_match(/^    gate odd: unknown \(no verdict: no inspect\)$/, out)
     assert_match(/^    gate good: running$/, out)
   end
 

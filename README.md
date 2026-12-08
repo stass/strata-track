@@ -127,8 +127,9 @@ Where the design left a detail open, the core takes the simplest reading:
   unknown (no verdict: ...)`), and the rest is as usual. Nothing the
   world says hides every view, and no result is made up. The adapter's
   other failures (`trunk`, `criteria`, the file itself) still refuse the
-  run. A `Track::Error` the adapter raises in `verdict`, and an `exit`
-  it calls there, are its own failure like any other.
+  run. A `Track::Error` the adapter raises itself, and an `exit` it
+  calls, are its own failure like any other; only an error of the git
+  command the core ran for `show` passes through as the core's.
 
 ## Development
 
