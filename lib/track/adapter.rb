@@ -68,7 +68,7 @@ module Track
     # adapter's reason as the note when it gave none. A failure to give
     # one is the gate's alone; it never refuses the run.
     def verdict(gate)
-      result = call(:verdict, gate) { return [:unknown, "", ""] }
+      result = call(:verdict, gate, core: false) { return [:unknown, "", ""] }
 
       case result
       in [Symbol => state, String => commit] if STATES.include?(state)
@@ -90,19 +90,26 @@ module Track
       found
     end
 
-    def call(name, *args)
+    def call(name, *args, core: true)
       return yield unless @adapter.respond_to?(name)
 
-      guard { @adapter.public_send(name, *args) }
+      guard(core:) { @adapter.public_send(name, *args) }
     end
 
-    # The adapter's own failures become a Refusal naming it; the core's
-    # (a git command the show callback ran) pass through as they are.
-    def guard
+    # The adapter's own failures become a Refusal naming it: what it
+    # raises, an exit it calls and a stack it overflows. The core's (a git
+    # command the show callback ran) pass through as they are; a call
+    # given no callback, as verdict is, passes nothing through, so a
+    # Track::Error the adapter raises itself is its own failure there.
+    def guard(core: true)
       yield
-    rescue Track::Error
-      raise
-    rescue StandardError, ScriptError => e
+    rescue Track::Error => e
+      raise if core
+
+      refuse(first_line(e))
+    rescue SystemExit => e
+      refuse("called exit with status #{e.status}")
+    rescue StandardError, ScriptError, SystemStackError => e
       refuse(first_line(e))
     end
 

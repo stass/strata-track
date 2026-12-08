@@ -80,7 +80,8 @@ methods; a missing one takes the default.
 
 The adapter is plain Ruby that depends on neither the core nor Strata. It
 is loaded from the main worktree, into a namespace of its own; whatever
-it raises or returns out of shape is a refusal naming it. A criterion is
+it raises or returns out of shape, an `exit` it calls and a stack it
+overflows, is a refusal naming it. A criterion is
 joined on the first 16 hexadecimal digits of the SHA-256 of its text with
 whitespace runs made one space, so rewrapping it changes nothing and
 changing a word shows it as `changed`.
@@ -126,7 +127,8 @@ Where the design left a detail open, the core takes the simplest reading:
   unknown (no verdict: ...)`), and the rest is as usual. Nothing the
   world says hides every view, and no result is made up. The adapter's
   other failures (`trunk`, `criteria`, the file itself) still refuse the
-  run. The design's adapter and error-table rows await this change.
+  run. A `Track::Error` the adapter raises in `verdict`, and an `exit`
+  it calls there, are its own failure like any other.
 
 ## Development
 

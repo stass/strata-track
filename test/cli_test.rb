@@ -168,6 +168,43 @@ class CLITest < Minitest::Test
     assert_match(/gate shape: unknown \(no verdict: verdict\("shape"\) returned /, out)
   end
 
+  # Fault: let the adapter's own Track::Error pass through as the core's,
+  # or let its exit (or a stack overflow, which is no StandardError) end
+  # the run.
+  def test_a_verdict_cannot_end_the_run
+    File.write(File.join(@repo, "tools", "adapter.rb"), <<~RUBY)
+      module TrackAdapter
+        def self.verdict(gate)
+          case gate
+          when "quits" then exit 3
+          when "mine" then raise Track::Refusal, "the adapter's refusal"
+          when "deep" then raise SystemStackError, "stack level too deep"
+          else [:running, ""]
+          end
+        end
+      end
+    RUBY
+    edits = %w[quits mine deep good].flat_map do |name|
+      git("branch", "b#{name}")
+      ["+", "add", "item", "id=#{name}", "title=T", "+", "add", "branch", "item=#{name}", "name=b#{name}",
+       "+", "add", "held", "item=#{name}", "by=gate", "name=#{name}"]
+    end
+    track!(*edits.drop(1))
+    status, out, err = track
+    assert_equal([0, ""], [status, err])
+    assert_match(/^    gate quits: unknown \(no verdict: called exit with status 3\)$/, out)
+    assert_match(/^    gate mine: unknown \(no verdict: the adapter's refusal\)$/, out)
+    assert_match(/^    gate deep: unknown \(no verdict: stack level too deep\)$/, out)
+    assert_match(/^    gate good: running$/, out)
+  end
+
+  # Fault: let an exit in the adapter's trunk end the run with its own
+  # status and no word.
+  def test_an_adapter_that_exits_is_refused
+    File.write(File.join(@repo, "tools", "adapter.rb"), "module TrackAdapter\n  def self.trunk = exit(0)\nend\n")
+    assert_equal([1, "", "track: adapter #{@repo}/tools/adapter.rb: called exit with status 0\n"], track)
+  end
+
   # Fault: compare the paths without resolving them.
   def test_the_store_is_never_inside_a_worktree
 
