@@ -105,7 +105,7 @@ module Track
   def opened(root, relative, seen)
     text = File.open(File.join(root, relative), File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |file|
       stat = file.stat
-      raise Error, not_a_file(relative) unless stat.file? && [stat.dev, stat.ino] == [seen.dev, seen.ino]
+      raise Error, not_a_file(relative) unless stat.file? && stat.nlink == 1 && [stat.dev, stat.ino] == [seen.dev, seen.ino]
 
       file.read.force_encoding(Encoding::UTF_8)
     end

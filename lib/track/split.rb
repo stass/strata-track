@@ -29,13 +29,17 @@ module Track
 
     module_function
 
-    # The command: track-split FILE..., each FILE an area's facts file
-    # (track/parser.dl), split beside it (track/parser/). Returns the
-    # exit status: 0, 1 on a refusal, 2 on a usage error.
-    def main(arguments, root:, err:)
+    # The command: track-split FILE..., each FILE an area's facts file, a
+    # .dl file of the facts directory (track/parser.dl), split beside it
+    # (track/parser/). Returns the exit status: 0, 1 on a refusal, 2 on a
+    # usage error.
+    def main(arguments, root:, err:, facts: Track::FACTS)
       return usage(err) if arguments.empty? || arguments.any? { _1.start_with?("-") || !_1.end_with?(".dl") }
 
-      arguments.each { |relative| apply(root, relative, plan(Track.read(root, relative), name: relative)) }
+      arguments.each do |relative|
+        refuse(relative, "is no area's file, #{facts}/AREA.dl") unless File.dirname(relative) == facts && !File.basename(relative).start_with?(".")
+        apply(root, relative, plan(Track.read(root, relative), name: relative))
+      end
       0
     rescue Track::Error => e
       e.message.each_line(chomp: true) { err.puts(Track.escape(_1)) }
@@ -106,7 +110,9 @@ module Track
     private_class_method :readme
 
     # Writes the plan beside the area's file and removes the file, or
-    # keeps it holding only the facts of no item.
+    # replaces it with one holding only the facts of no item, written
+    # beside it under a dot name (which track skips) and renamed over it,
+    # so the write never goes through the old file's inode.
     # The ids are symbols, so each item's path stays in the area. The area
     # must be a directory, not a link, and each file is created without
     # following a link; one that exists already (lstat sees a link too) is
@@ -121,7 +127,11 @@ module Track
       fresh.each do |path, text|
         File.open(File.join(root, path), File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW) { _1.write(text) }
       end
-      plan.rest ? File.write(File.join(root, relative), plan.rest) : File.delete(File.join(root, relative))
+      return File.delete(File.join(root, relative)) unless plan.rest
+
+      kept = File.join(root, File.dirname(relative), ".#{File.basename(relative)}.split")
+      File.open(kept, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW) { _1.write(plan.rest) }
+      File.rename(kept, File.join(root, relative))
     rescue SystemCallError => e
       refuse(relative, "#{e.message}; what it wrote before that stays")
     end

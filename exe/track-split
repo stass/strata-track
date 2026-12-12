@@ -11,7 +11,10 @@
 #                                 track/parser.dl, or keeps in it the
 #                                 facts of no item
 #
-# A refusal writes nothing for that file and exits 1.
+# A refusal exits 1. A file that would be written over is refused
+# before anything of its area is written; an error part way through
+# leaves what was written, and running it again finishes the split,
+# since a file that already holds its text is kept.
 
 require_relative "../lib/track/split"
 

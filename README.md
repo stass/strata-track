@@ -184,7 +184,7 @@ Each component of a path must be an entry of its parent spelled exactly
 so, which keeps a file system that ignores case answering as one that
 does not, and is checked with `lstat`, and the file is opened
 without following a link, so a symbolic link anywhere on the path, a
-special file, or a path component that is empty, `.` or `..` is refused,
+file with a second hard link, a special file, or a path component that is empty, `.` or `..` is refused,
 `track: PATH is not a regular file of the project`, and not skipped;
 only a name starting with a dot, such as an editor's lock file, is
 skipped. The file opened must be the one `lstat` saw.

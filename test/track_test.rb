@@ -391,6 +391,20 @@ class TrackTest < Minitest::Test
     FileUtils.rm_r(File.join(@root, "track/y"))
     File.symlink(@root, File.join(@root, "track/y"))
     assert_equal [1, "track-split: track/y: is not a directory of the project\n"], split.("track/y.dl")
+    # Only an area's file of the facts directory splits: not an item's
+    # file, nor a file outside the facts directory.
+    write("track/parser/fourth.dl", item(:fourth))
+    assert_equal [1, "track-split: track/parser/fourth.dl: is no area's file, track/AREA.dl\n"], split.("track/parser/fourth.dl")
+    assert_equal [1, "track-split: track/.dl: is no area's file, track/AREA.dl\n"], split.("track/.dl")
+    assert_equal [1, "track-split: x.dl: is no area's file, track/AREA.dl\n"], split.("x.dl")
+    assert Track.read(@root, "track/parser/fourth.dl")
+    # An area file hard-linked to a file outside the facts is refused,
+    # and the file it shares is not rewritten.
+    linked = File.join(@root, "linked.dl")
+    File.write(linked, AREA)
+    File.link(linked, File.join(@root, "track/z.dl"))
+    assert_equal [1, "track: track/z.dl is not a regular file of the project\n"], split.("track/z.dl")
+    assert_equal AREA, File.read(linked)
   end
 
   PLAN = "## 0.2: First\n\n**Exit criteria.**\n\n* **wifi.** Wi-Fi works,\n  over two lines.\n* **doom.** Doom starts.\n\n" \
