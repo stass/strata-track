@@ -39,6 +39,7 @@ class TrackTest < Minitest::Test
       next write("#{dir}/#{name}", text) if raw || name.include?("/")
 
       plan = Track::Split.plan(text, name:)
+      assert_equal statements(text), statements(plan.rest.to_s, *plan.items.map(&:last)), name
       plan.items.each { |id, item| write("#{dir}/#{name.delete_suffix('.dl')}/#{id}.dl", item) }
       write("#{dir}/#{name}", plan.rest) if plan.rest
     end
@@ -290,13 +291,13 @@ class TrackTest < Minitest::Test
   # Each misplaced row's case, and the lines of its refusal.
   def misplaced = [
     [{ "a/b.dl" => item(:a) },
-     ["track/a/b.dl:1: a item row of item a, which belongs in an area's a.dl", "track/a/b.dl: states no item b"]],
+     ["track/a/b.dl:1: item a's item row belongs in its own file, AREA/a.dl", "track/a/b.dl: states no item b"]],
     [{ "a/a.dl" => item(:a) + item(:b) },
-     ["track/a/a.dl:3: a item row of item b, which belongs in an area's b.dl"]],
+     ["track/a/a.dl:3: item b's item row belongs in its own file, AREA/b.dl"]],
     [{ "a/a.dl" => item(:a), "facts.dl" => item(:b) },
-     ["track/facts.dl:1: a item row of item b, which belongs in an area's b.dl"]],
+     ["track/facts.dl:1: item b's item row belongs in its own file, AREA/b.dl"]],
     [{ "a/a.dl" => item(:a) + "criterion(id: \"c\", milestone: \"1.0\").\n" },
-     ["track/a/a.dl:3: a criterion row is of no item, so it belongs in a file of the facts directory itself"]]
+     ["track/a/a.dl:3: criterion is of no item, so its row belongs in a .dl file of the facts directory itself"]]
   ]
 
   def test_an_item_lives_in_the_file_named_after_it
@@ -351,6 +352,8 @@ class TrackTest < Minitest::Test
     item(id: :third, title: "third", severity: :low) { tag(name: :bug). }
   DL
 
+  def statements(*texts) = texts.flat_map { Strata.parse(_1, role: :facts) }.map(&:to_s).sort
+
   def test_the_split_round_trips_every_item
     plan = Track::Split.plan(AREA, name: "parser.dl")
     assert_equal "Work on the parser.\n\nEach item is one change.\n", plan.readme
@@ -358,8 +361,7 @@ class TrackTest < Minitest::Test
     assert_equal "# The first item.\nitem(id: :first", plan.items[0][1][0, 33]
     assert_equal "# A note between items, which travels with the next.\n\nitem(id: :second, title: \"second\", severity: :low).\n", plan.items[1][1]
     assert_equal "criterion(id: \"c\", milestone: \"1.0\").\n\ntag_name(name: :bug). tag_name(name: :feature).\n", plan.rest
-    statements = ->(*texts) { texts.flat_map { Strata.parse(_1, role: :facts) }.map(&:to_s).sort }
-    assert_equal statements.(AREA), statements.(plan.rest, *plan.items.map(&:last))
+    assert_equal statements(AREA), statements(plan.rest, *plan.items.map(&:last))
   end
 
   def test_the_split_command
@@ -376,6 +378,20 @@ class TrackTest < Minitest::Test
     write("track/parser.dl", AREA + item(:first))
     assert_equal [1, "track-split: track/parser.dl: item first is stated twice\n"], split.("track/parser.dl")
     assert_equal [2, "usage: track-split AREA.dl...\n"], split.("x")
+    write("track/x.dl", "item(id: \"../../out\", title: \"t\", severity: :low).\n")
+    assert_equal [1, "track-split: track/x.dl: line 1: an item's id is not a symbol\n"], split.("track/x.dl")
+    write("track/x.dl", item(:a).chomp + " " + item(:b))
+    assert_equal [1, "track-split: track/x.dl: an item shares a line with another statement\n"], split.("track/x.dl")
+    outside = File.join(@root, "outside.dl")
+    write("track/y.dl", item(:a))
+    FileUtils.mkdir_p(File.join(@root, "track/y"))
+    File.symlink(outside, File.join(@root, "track/y/a.dl"))
+    assert_equal 1, split.("track/y.dl").first
+    refute File.exist?(outside)
+    File.unlink(File.join(@root, "track/y/a.dl"))
+    FileUtils.rm_r(File.join(@root, "track/y"))
+    File.symlink(@root, File.join(@root, "track/y"))
+    assert_equal [1, "track-split: track/y: is not a directory of the project\n"], split.("track/y.dl")
   end
 
   PLAN = "## 0.2: First\n\n**Exit criteria.**\n\n* **wifi.** Wi-Fi works,\n  over two lines.\n* **doom.** Doom starts.\n\n" \

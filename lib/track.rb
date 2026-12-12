@@ -42,8 +42,9 @@ module Track
   # facts file may state with an item column prints in the generic form.
   SHOWN = %i[body closed needs serves asks idea tag].freeze
 
-  # The severities the short views list by item; the others they count.
-  LISTED = %i[critical high].freeze
+  # The short views list items of this severity rank or more severe,
+  # critical and high; the others they count.
+  LISTED_RANK = 2
 
   module_function
 
@@ -153,10 +154,10 @@ module Track
   def sources(root, facts)
     checked(root, facts, directory: true)
     entries(root, facts, areas: true).flat_map do |relative, stat|
-      next [[relative, nil]] unless stat.directory?
+      next [[relative, stat, nil]] unless stat.directory?
 
-      entries(root, relative, areas: false).map { |file, _| [file, File.basename(file, ".dl")] }
-    end.map { |relative, item| Source.new(name: escape(relative), text: listed(root, relative), item:) }
+      entries(root, relative, areas: false).map { |file, seen| [file, seen, File.basename(file, ".dl")] }
+    end.map { |relative, seen, item| Source.new(name: escape(relative), text: opened(root, relative, seen), item:) }
   end
   private_class_method :sources
 
@@ -190,36 +191,28 @@ module Track
       next if owner == file.item
 
       place = "#{file.name}:#{row.at.line}"
-      next "#{place}: a #{row.relation} row of item #{owner}, which belongs in an area's #{owner}.dl" if owner
+      next "#{place}: item #{escape(owner)}'s #{row.relation} row belongs in its own file, AREA/#{escape(owner)}.dl" if owner
 
-      "#{place}: a #{row.relation} row is of no item, so it belongs in a file of the facts directory itself"
+      "#{place}: #{row.relation} is of no item, so its row belongs in a .dl file of the facts directory itself"
     end
     holding = stated.filter_map { |row, file| file if row.relation == :item && row.values.fetch(owners.fetch(:item)).to_s == file.item }.to_set
-    rows + files.select(&:item).reject { holding.include?(_1) }.map { "#{_1.name}: states no item #{_1.item}" }
+    rows + files.select(&:item).reject { holding.include?(_1) }.map { "#{_1.name}: states no item #{escape(_1.item)}" }
   end
   private_class_method :misplaced
-
-  # A file read as read does, its name taken from its directory listing
-  # and so spelled as the file system spells it.
-  def listed(root, relative)
-    opened(root, relative, File.lstat(File.join(root, relative)))
-  rescue SystemCallError
-    raise Error, not_a_file(relative)
-  end
-  private_class_method :listed
 
   def checked(root, relative, directory:)
     parts = relative.split("/", -1)
     raise Error, not_a_file(relative, directory:) if parts.empty? || parts.any? { ["", ".", ".."].include?(_1) }
 
-    parts.each_index do |index|
+    parts.each_index.map do |index|
       raise Error, not_a_file(relative, directory:) unless Dir.children(File.join(root, *parts[0...index])).include?(parts[index])
 
       stat = File.lstat(File.join(root, *parts[0..index]))
       file = index == parts.size - 1 && !directory
       raise Error, not_a_file(relative, directory:) unless file ? stat.file? : stat.directory?
-    end
-    File.lstat(File.join(root, relative))
+
+      stat
+    end.last
   rescue SystemCallError
     raise Error, not_a_file(relative, directory:)
   end
@@ -245,7 +238,7 @@ module Track
     end
     view = lambda do |heading, ids|
       listed = sorted.call(ids)
-      shown = all ? listed : listed.select { LISTED.include?(_1.severity) }
+      shown = all ? listed : listed.select { rank.fetch(_1.severity) <= LISTED_RANK }
       left = listed.size - shown.size
       ["#{heading}: #{counted.call(ids)}", *shown.map { item_line(_1) },
        *("  and #{left} of lower severity: track --all lists them" if left.positive?)]

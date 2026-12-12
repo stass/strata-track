@@ -187,7 +187,10 @@ Track::Extension.new(
 
 Each part is optional. `rules` adds declarations and rules to
 `track.dl`; a relation declared there with an `item` column, stated in
-the facts, prints in `track ID` as `see: docs/design-parser.md`, and a
+the facts, prints in `track ID` as `see: docs/design-parser.md` and is
+stated in that item's file (a row belongs to the item its `item` column
+names, so a relation that names an item under another column belongs
+to none), and a
 project states its `tag_name` rows there.
 `statements` returns rows the project derives from its own files; they
 enter the program beside the rules, so no facts file may state their

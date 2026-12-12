@@ -53,8 +53,10 @@ module Track
       lines = text.lines
       statements = Strata.parse(text, role: :facts, name:)
       starts = statements.map { _1.at.line - 1 }
+      notyped = statements.find { item?(_1) && !id(_1).is_a?(Symbol) }
+      refuse(name, "line #{notyped.at.line}: an item's id is not a symbol") if notyped
       refuse(name, "an item shares a line with another statement") if
-        statements.each_cons(2).any? { |a, b| a.at.line == b.at.line && (id(a) || id(b)) }
+        statements.each_cons(2).any? { |a, b| (id(a) || id(b)) && !alone?(lines, b) }
       firsts = starts.each_with_index.map { |start, index| attached(lines, start, after: index.zero? ? 0 : starts[index - 1] + 1, first: index.zero?) }
       chunks = firsts.zip([*firsts.drop(1), lines.size]).map { |from, to| lines[from...to] }
       items = statements.zip(chunks).filter_map { |statement, chunk| [id(statement), trimmed(chunk)] if id(statement) }
@@ -70,12 +72,21 @@ module Track
     # blank lines and comments; for the first statement, over the
     # comments right above it only.
     def attached(lines, start, after:, first:)
+      takes = first ? ->(line) { line.match?(COMMENT) } : ->(line) { line.match?(COMMENT) || line.match?(BLANK) }
       from = start
-      from -= 1 while from > after && (first ? lines[from - 1].match?(COMMENT) : lines[from - 1].match?(COMMENT) || lines[from - 1].match?(BLANK))
+      from -= 1 while from > after && takes.call(lines[from - 1])
       from += 1 while from < start && lines[from].match?(BLANK)
       from
     end
     private_class_method :attached
+
+    # Whether nothing but blanks precedes the statement on its line, so
+    # the statement before it ends on an earlier line.
+    def alone?(lines, statement) = lines[statement.at.line - 1][0, statement.at.column - 1].strip.empty?
+    private_class_method :alone?
+
+    def item?(statement) = (statement.is_a?(Strata::Syntax::Block) ? statement.head : statement.atom).relation == :item
+    private_class_method :item?
 
     # The id of an item's statement, a block or a lone fact, else nil.
     def id(statement)
@@ -96,17 +107,27 @@ module Track
 
     # Writes the plan beside the area's file and removes the file, or
     # keeps it holding only the facts of no item.
+    # The ids are symbols, so each item's path stays in the area. The area
+    # must be a directory, not a link, and each file is created without
+    # following a link; one that exists already (lstat sees a link too) is
+    # read as a project file and must hold the same text.
     def apply(root, relative, plan)
       area = relative.delete_suffix(".dl")
       writes = [*plan.items.map { |id, text| ["#{area}/#{id}.dl", text] }, *(plan.readme && [["#{area}/README.md", plan.readme]])]
-      clash = writes.find { |path, text| File.exist?(File.join(root, path)) && Track.read(root, path) != text }
-      refuse(clash.first, "exists with other text; merge it by hand") if clash
-      writes.each do |path, text|
-        FileUtils.mkdir_p(File.join(root, area))
-        File.write(File.join(root, path), text)
+      directory = File.join(root, area)
+      Dir.mkdir(directory) unless File.exist?(directory) || File.symlink?(directory)
+      refuse(area, "is not a directory of the project") unless File.lstat(directory).directory?
+      fresh = writes.reject { |path, text| present?(root, path) && (Track.read(root, path) == text || refuse(path, "exists with other text; merge it by hand")) }
+      fresh.each do |path, text|
+        File.open(File.join(root, path), File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW) { _1.write(text) }
       end
       plan.rest ? File.write(File.join(root, relative), plan.rest) : File.delete(File.join(root, relative))
+    rescue SystemCallError => e
+      refuse(relative, "#{e.message}; what it wrote before that stays")
     end
+
+    def present?(root, path) = File.exist?(File.join(root, path)) || File.symlink?(File.join(root, path))
+    private_class_method :present?
     private_class_method :apply
 
     def refuse(name, why) = raise(Track::Error, "track-split: #{Track.escape(name)}: #{why}")
