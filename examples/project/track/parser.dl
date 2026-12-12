@@ -12,6 +12,7 @@ item(id: :streaming_parser, title: "parse input as a stream, not whole", severit
 }
 
 item(id: :slow_parse, title: "a 10 MB input takes 4 s to parse", severity: :high) {
+  tag(name: :bug).
   idea(name: :h1, claim: "the lexer copies each token",
        verdict: :refuted, evidence: "profile 2026-12-01: copies are 3% of the time").
   idea(name: :h2, claim: "the error recovery rescans each line",

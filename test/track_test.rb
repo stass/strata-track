@@ -217,8 +217,35 @@ class TrackTest < Minitest::Test
     status, out, err = run_command([], { "a.dl" => item(:a, "  needs(on: :a).\n") })
     assert_equal [1, ""], [status, out]
     assert_match(/needs_cycle/, err)
-    assert_equal [2, "", "usage: track [ID]\n"], run_command(%w[a b], {})
-    assert_equal [2, "", "usage: track [ID]\n"], run_command(%w[--help], {})
+    usage = [2, "", "usage: track [ID | --tag NAME]\n"]
+    assert_equal usage, run_command(%w[a b], {})
+    assert_equal usage, run_command(%w[--help], {})
+    assert_equal usage, run_command(%w[--tag], {})
+  end
+
+  TAGS = "tag_name(name: :bug). tag_name(name: :feature).\n"
+
+  def test_tags
+    assert_match(/tag.*name is not in its domain/, refusal({ "a.dl" => item(:a, "  tag(name: :bug).\n") }))
+    facts = { "a.dl" => TAGS + item(:a, "  tag(name: :bug).\n") +
+                        item(:b, "  tag(name: :bug).\n  tag(name: :feature).\n", severity: :high) +
+                        item(:c, "  tag(name: :bug).\n  closed(as: :done, note: \"n\").\n") }
+    assert_equal [0, "bug:\n  b high b\n  a medium a\n", ""], run_command(%w[--tag bug], facts)
+    assert_equal [1, "", "track: no tag nope\n"], run_command(%w[--tag nope], facts)
+    assert_equal "b high b\nstate: open\ntag: bug\ntag: feature\n", run_command(%w[b], facts)[1]
+  end
+
+  def test_paths_are_spelled_as_the_file_system_spells_them
+    project({ "a.dl" => item(:a) })
+    assert_equal "track: TRACK/a.dl is not a regular file of the project",
+                 assert_raises(Track::Error) { Track.read(@root, "TRACK/a.dl") }.message
+    assert_equal item(:a), Track.read(@root, "track/a.dl")
+  end
+
+  def test_a_project_escape_prints_every_line
+    marked = ->(line) { "> #{line}" }
+    assert_equal [0, "> a medium a\n> state: open\n", ""], run_command(%w[a], { "a.dl" => item(:a) }, escape: marked)
+    assert_equal [1, "", "> track: no item b\n"], run_command(%w[b], { "a.dl" => item(:a) }, escape: marked)
   end
 
   PLAN = "## 0.2: First\n\n**Exit criteria.**\n\n* **wifi.** Wi-Fi works,\n  over two lines.\n* **doom.** Doom starts.\n\n" \
@@ -236,6 +263,10 @@ class TrackTest < Minitest::Test
     assert_equal "docs/plan.md:7: an exit criterion without a keyword in a list that has them",
                  refused.({}, plan: PLAN.sub("**doom.** ", ""))
     assert_equal "track: nowhere.md is not a regular file of the project (see of a)",
-                 refused.({ "a.dl" => item(:a, "  see(path: \"nowhere.md#x\").\n") })
+                 refused.({ "a.dl" => item(:a, "  see(target: \"nowhere.md#x\").\n") })
+    assert_equal "track: item a sees a b.md, which is no path[#anchor]",
+                 refused.({ "a.dl" => item(:a, "  see(target: \"a b.md\").\n") })
+    assert_match(/tag.*name is not in its domain/, refused.({ "a.dl" => item(:a, "  tag(name: :nope).\n") }))
+    assert_equal [:bug], plan_check({ "a.dl" => item(:a, "  tag(name: :bug).\n") }).rows(:tag).map(&:name)
   end
 end

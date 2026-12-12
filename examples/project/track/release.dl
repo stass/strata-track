@@ -3,6 +3,9 @@
 criterion(id: "beta", milestone: "1.0").
 criterion(id: "docs", milestone: "1.0").
 
+# The kinds of open work this project names.
+tag_name(name: :bug). tag_name(name: :feature).
+
 item(id: :release_notes, title: "write the 1.0 release notes", severity: :low) {
   serves(criterion: "docs").
   needs(on: :streaming_parser).

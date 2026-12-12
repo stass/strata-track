@@ -29,7 +29,8 @@ as `tools/track`):
 
 `track ID` prints one item whole: its state, what it needs, what needs
 it, its question, its ideas with evidence, and its body. Read it before
-starting the item. Anything else, grep the `.dl` files.
+starting the item. `track --tag T` lists the open items of one kind (a
+bug, a planned feature). Anything else, grep the `.dl` files.
 
 ## Writing
 

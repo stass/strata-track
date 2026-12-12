@@ -88,6 +88,8 @@ item(id: :slow_parse, title: "a 10 MB input takes 4 s to parse", severity: :high
 | `idea(name:, claim:, verdict:, evidence:)` | an idea about the item; verdict `:untested`, `:confirmed`, `:refuted`, `:inconclusive` or `:implemented` | one per name |
 | `closed(as:, note:)` | the item is closed `:done`, `:dropped` or `:superseded`, with why | one per item |
 | `criterion(id:, milestone:)` | an exit criterion of a milestone (a string id, so `first-boot` works) | one per id |
+| `tag_name(name:)` | a kind of open work the project names (`:bug`, `:feature`), stated once in a facts file or by an extension | |
+| `tag(name:)` | the item is of that kind; an item carries any number of tags | |
 
 A closed item stays, with its note and its ideas, so what was tried
 remains visible; git, not the tracker, forgets. Evidence names where a
@@ -114,8 +116,9 @@ findings when there are any (exit status 1):
 ```
 track          the views
 track ID       one item: title, state, criteria, what it needs and each
-               one's state, what needs it, its question, its ideas, any
-               extension relation, and its body
+               one's state, what needs it, its question, its tags, its
+               ideas, any extension relation, and its body
+track --tag T  the open items tagged T, by severity and then id
 ```
 
 `track` prints, one line per item (`id severity title`, by severity and
@@ -136,7 +139,9 @@ of output for each of its lines.
 The command reads `track.dl` from its own installation and, from the
 project, only regular files inside it: each entry of the facts directory
 whose name ends in `.dl`, and what an extension reads with `Track.read`.
-Each component of a path is checked with `lstat`, and the file is opened
+Each component of a path must be an entry of its parent spelled exactly
+so, which keeps a file system that ignores case answering as one that
+does not, and is checked with `lstat`, and the file is opened
 without following a link, so a symbolic link anywhere on the path, a
 special file, or a path component that is empty, `.` or `..` is refused,
 `track: PATH is not a regular file of the project`, and not skipped;
@@ -153,7 +158,7 @@ with an extension:
 
 ```ruby
 Track::Extension.new(
-  rules: "relation see(item: item, path: string).",   # Strata rules text
+  rules: "relation see(item: item, target: string).", # Strata rules text
   statements: ->(root) { [...] },                       # rows, built with Track.fact
   findings: ->(model, root) { [...] }                   # one line per finding
 )
@@ -161,7 +166,8 @@ Track::Extension.new(
 
 Each part is optional. `rules` adds declarations and rules to
 `track.dl`; a relation declared there with an `item` column, stated in
-the facts, prints in `track ID` as `see: docs/design-parser.md`.
+the facts, prints in `track ID` as `see: docs/design-parser.md`, and a
+project states its `tag_name` rows there.
 `statements` returns rows the project derives from its own files; they
 enter the program beside the rules, so no facts file may state their
 relation (Strata's R23): a project whose criteria come from its plan
@@ -175,9 +181,11 @@ path)`, which applies the rules above.
 [examples/extension](examples/extension) is erXos's tracker in this
 form: `tools/track_plan.rb` reads the criteria from the keywords of
 `docs/plan.md`'s exit-criteria lists (`* **stream.** ...`), refusing a
-keyed list with a criterion that lost its keyword, and adds `see`, a
-link from an item to the document it concerns, whose target must be a
-file of the project (erXos runs its own link checker there). Its
+keyed list with a criterion that lost its keyword, states its tag
+names, and adds `see`, a link from an item to the document it concerns,
+whose target must be `path[#anchor]` with the path a file of the
+project (erXos runs its own link checker there, which checks the anchor
+too). Its
 `tools/track` is the whole command:
 
 ```ruby
@@ -188,7 +196,11 @@ exit Track.main(ARGV, root: File.expand_path("..", __dir__), facts: "docs/track"
                       extension: TrackPlan::EXTENSION, out: $stdout, err: $stderr)
 ```
 
-`facts:` names the facts directory when it is not `track`.
+`facts:` names the facts directory when it is not `track`, and
+`escape:` the function every printed line passes through, for a project
+whose terminal output has an escaping function of its own; it defaults
+to `Track.escape`, which text from a file name or an argument has
+already passed where it entered a message.
 
 ## Examples
 

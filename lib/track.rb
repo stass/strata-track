@@ -19,7 +19,7 @@ module Track
 
   RULES = File.expand_path("../track.dl", __dir__)
   FACTS = "track"
-  USAGE = "usage: track [ID]"
+  USAGE = "usage: track [ID | --tag NAME]"
 
   # What a project adds to the tracker (README.md, "The extension
   # point"): rules, a String of Strata rules text such as a relation's
@@ -40,7 +40,7 @@ module Track
 
   # The relations the item view prints by name; every other relation a
   # facts file may state with an item column prints in the generic form.
-  SHOWN = %i[body closed needs serves asks idea].freeze
+  SHOWN = %i[body closed needs serves asks idea tag].freeze
 
   module_function
 
@@ -59,30 +59,39 @@ module Track
     raise Error, e.message
   end
 
-  # The command: prints the views, or one item's lines, and returns the
-  # exit status: 0, 1 on a refusal or finding, 2 on a usage error.
-  def main(arguments, root:, out:, err:, facts: FACTS, extension: NONE)
-    # No item id begins with a hyphen, so such an argument is an option, and none is offered.
-    return usage(err) if arguments.size > 1 || arguments.any? { _1.start_with?("-") }
-
-    model = check(root:, facts:, extension:)
-    lines = arguments.empty? ? views(model) : item(model, arguments.first)
-    lines.each { out.puts(escape(_1)) }
+  # The command: prints the views, one item's lines, or the open items
+  # with one tag, and returns the exit status: 0, 1 on a refusal or
+  # finding, 2 on a usage error. Every line it prints passes through
+  # escape, by default Track.escape; a project whose terminal output has
+  # an escaping function of its own passes that one.
+  def main(arguments, root:, out:, err:, facts: FACTS, extension: NONE, escape: method(:escape))
+    # No item id begins with a hyphen, so such an argument is an option.
+    view = case arguments
+           in [] then ->(model) { views(model) }
+           in ["--tag", name] then ->(model) { tagged(model, name) }
+           in [name] unless name.start_with?("-") then ->(model) { item(model, name) }
+           else return usage(err)
+           end
+    view.call(check(root:, facts:, extension:)).each { out.puts(escape.call(_1)) }
     0
   rescue Error => e
-    e.message.each_line(chomp: true) { err.puts(escape(_1)) }
+    e.message.each_line(chomp: true) { err.puts(escape.call(_1)) }
     1
   end
 
   # The text of a regular file of the project, relative names its path
-  # below root. Each component is checked with lstat, so a link anywhere
-  # on the path is refused, and the file is opened without following a
-  # link; a component that is empty, "." or ".." is refused, so the path
-  # stays inside the project. The file opened must be the one lstat saw,
-  # so a directory swapped for a link after the check is refused too, and
-  # NONBLOCK keeps a special file swapped in from blocking the open.
-  def read(root, relative)
-    seen = checked(root, relative, directory: false)
+  # below root. Each component must be an entry of its parent spelled
+  # exactly so, which no empty, "." or ".." component is, so the path
+  # stays inside the project and a file system that ignores case answers
+  # as one that does not; and each is checked with lstat, so a link
+  # anywhere on the path is refused.
+  def read(root, relative) = opened(root, relative, checked(root, relative, directory: false))
+
+  # The file read as read does, given the lstat of the path. It is opened
+  # without following a link, and must be the file lstat saw, so a
+  # directory swapped for a link after the check is refused too; NONBLOCK
+  # keeps a special file swapped in from blocking the open.
+  def opened(root, relative, seen)
     text = File.open(File.join(root, relative), File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |file|
       stat = file.stat
       raise Error, not_a_file(relative) unless stat.file? && [stat.dev, stat.ino] == [seen.dev, seen.ino]
@@ -95,6 +104,7 @@ module Track
   rescue SystemCallError
     raise Error, not_a_file(relative)
   end
+  private_class_method :opened
 
   # The Strata statement that states one row: Track.fact(:criterion, id: "beta", milestone: "1.0").
   def fact(relation, **columns)
@@ -126,15 +136,26 @@ module Track
     checked(root, facts, directory: true)
     names = Dir.children(File.join(root, facts)).select { _1.end_with?(".dl") && !_1.start_with?(".") }.sort
     relative = names.map { "#{facts}/#{_1}" }
-    { text: relative.map { read(root, _1) }, name: relative.map { escape(_1) } }
+    { text: relative.map { listed(root, _1) }, name: relative.map { escape(_1) } }
   end
   private_class_method :sources
+
+  # A file read as read does, its name taken from its directory listing
+  # and so spelled as the file system spells it.
+  def listed(root, relative)
+    opened(root, relative, File.lstat(File.join(root, relative)))
+  rescue SystemCallError
+    raise Error, not_a_file(relative)
+  end
+  private_class_method :listed
 
   def checked(root, relative, directory:)
     parts = relative.split("/", -1)
     raise Error, not_a_file(relative, directory:) if parts.empty? || parts.any? { ["", ".", ".."].include?(_1) }
 
     parts.each_index do |index|
+      raise Error, not_a_file(relative, directory:) unless Dir.children(File.join(root, *parts[0...index])).include?(parts[index])
+
       stat = File.lstat(File.join(root, *parts[0..index]))
       file = index == parts.size - 1 && !directory
       raise Error, not_a_file(relative, directory:) unless file ? stat.file? : stat.directory?
@@ -172,6 +193,20 @@ module Track
   def item_line(item) = "  #{item.id} #{item.severity} #{item.title}"
   private_class_method :item_line
 
+  # The open items with one tag, under the tag as a heading. The name is
+  # matched as text, as an item's is, so a name outside the project's set
+  # is simply no tag.
+  def tagged(model, name)
+    tag = model.rows(:tag_name).find { _1.name.to_s == name }
+    raise Error, "track: no tag #{escape(name)}" unless tag
+
+    items = model.rows(:item).to_h { [_1.id, _1] }
+    rank = model.rows(:severity).to_h { [_1.name, _1.rank] }
+    tagged = model.rows(:open_tagged, tag: tag.name).map { items.fetch(_1.item) }
+    ["#{tag.name}:", *tagged.sort_by { [rank.fetch(_1.severity), _1.id] }.map { item_line(_1) }]
+  end
+  private_class_method :tagged
+
   # One item's lines, its body last, a line of output for each of its
   # lines. The name is matched as text, so a name that is no Strata
   # symbol is simply no item.
@@ -187,6 +222,7 @@ module Track
       *model.rows(:needs, item: id).map { "needs: #{_1.on} (#{state(model, _1.on)})" },
       *model.rows(:needs, on: id).map { "needed by: #{_1.item}" },
       *model.rows(:asks, item: id).map { "asks: #{_1.question}" },
+      *model.rows(:tag, item: id).map { "tag: #{_1.name}" },
       *model.rows(:idea, item: id).flat_map do |idea|
         ["idea #{idea.name} #{idea.verdict}: #{idea.claim}", "  evidence: #{idea.evidence}"]
       end,

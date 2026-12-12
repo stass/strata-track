@@ -61,21 +61,30 @@ module TrackPlan
   def statements(root) =
     criteria(Track.read(root, PLAN)).map { Track.fact(:criterion, id: _1.id, milestone: _1.milestone) }
 
-  # Each see path, less its anchor, must be a regular file of the
-  # project. erXos calls its own link checker here, which also checks the
-  # anchor against the document's headings.
+  # A see target: names, one or more, separated by slashes, then an
+  # optional anchor.
+  SEE = %r{\A(?<path>[\w.-]+(?:/[\w.-]+)*)(?:#(?<anchor>[\w-]+))?\z}
+
+  # Each see target must be of SEE form and its path a regular file of
+  # the project. erXos calls its own link checker here, which also checks
+  # the anchor against the document's headings.
   def findings(model, root)
     model.rows(:see).filter_map do |see|
-      Track.read(root, see.path.partition("#").first)
+      form = SEE.match(see.target) or next "track: item #{see.item} sees #{see.target}, which is no path[#anchor]"
+      Track.read(root, form[:path])
       nil
     rescue Track::Error => e
       "#{e.message} (see of #{see.item})"
     end
   end
 
-  EXTENSION = Track::Extension.new(
-    rules: "relation see(item: item, path: string).",
-    statements: method(:statements),
-    findings: method(:findings)
-  )
+  # The project's tags, the kinds of open work it names, and see.
+  RULES = <<~DL
+    tag_name(name: :major_initiative). tag_name(name: :stopgap_replacement).
+    tag_name(name: :bug).              tag_name(name: :security_residual).
+    tag_name(name: :planned_feature).
+    relation see(item: item, target: string).
+  DL
+
+  EXTENSION = Track::Extension.new(rules: RULES, statements: method(:statements), findings: method(:findings))
 end
