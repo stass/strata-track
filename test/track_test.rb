@@ -7,6 +7,7 @@ require "minitest/autorun"
 require "stringio"
 require "tmpdir"
 require "track"
+require "track/split"
 require_relative "../examples/extension/tools/track_plan"
 
 # The tracker on fixture projects it writes (track/*.dl, and for the
@@ -27,16 +28,25 @@ class TrackTest < Minitest::Test
     File.binwrite(path, text)
   end
 
-  # The fixture project with these facts files only.
-  def project(facts, dir: "track")
+  # The fixture project with these facts only. Each text named AREA.dl is
+  # laid out as a project keeps it, by Track::Split: each item in
+  # AREA/ID.dl, and the facts of no item in AREA.dl; with raw, or for a
+  # name with a slash, the text is written to that file as it is.
+  def project(facts, dir: "track", raw: false)
     FileUtils.rm_rf(File.join(@root, dir))
     FileUtils.mkdir_p(File.join(@root, dir))
-    facts.each { |name, text| write("#{dir}/#{name}", text) }
+    facts.each do |name, text|
+      next write("#{dir}/#{name}", text) if raw || name.include?("/")
+
+      plan = Track::Split.plan(text, name:)
+      plan.items.each { |id, item| write("#{dir}/#{name.delete_suffix('.dl')}/#{id}.dl", item) }
+      write("#{dir}/#{name}", plan.rest) if plan.rest
+    end
     @root
   end
 
-  def refusal(facts, **options)
-    assert_raises(Track::Error) { Track.check(root: project(facts), **options) }.message
+  def refusal(facts, raw: false, **options)
+    assert_raises(Track::Error) { Track.check(root: project(facts, raw:), **options) }.message
   end
 
   def item(id, body = "", severity: :medium) = "item(id: :#{id}, title: \"#{id}\", severity: :#{severity}) {\n#{body}}\n"
@@ -56,7 +66,7 @@ class TrackTest < Minitest::Test
   end
 
   def test_dangling_values
-    assert_match(%r{track/a\.dl:2:\d+: .*criterion is not in its domain}, refusal({ "a.dl" => item(:a, "  serves(criterion: \"x\").\n") }))
+    assert_match(%r{track/a/a\.dl:2:\d+: .*criterion is not in its domain}, refusal({ "a.dl" => item(:a, "  serves(criterion: \"x\").\n") }))
     assert_match(/on is not in its domain/, refusal({ "a.dl" => item(:a, "  needs(on: :b).\n") }))
     assert_match(/severity is not in its domain/, refusal({ "a.dl" => item(:a, severity: :urgent) }))
   end
@@ -199,8 +209,8 @@ class TrackTest < Minitest::Test
   end
 
   def test_bad_utf8_and_a_hostile_file_name
-    assert_equal "track: track/a.dl is not valid UTF-8", refusal({ "a.dl" => "# \xff\n".b })
-    message = refusal({ "a\n\e[2Jb.dl" => "item(\n" })
+    assert_equal "track: track/a.dl is not valid UTF-8", refusal({ "a.dl" => "# \xff\n".b }, raw: true)
+    message = refusal({ "a\n\e[2Jb.dl" => "item(\n" }, raw: true)
     assert_equal 1, message.lines.size
     assert_includes message, "track/a<U+000A><U+001B>[2Jb.dl"
   end
@@ -237,15 +247,106 @@ class TrackTest < Minitest::Test
 
   def test_paths_are_spelled_as_the_file_system_spells_them
     project({ "a.dl" => item(:a) })
-    assert_equal "track: TRACK/a.dl is not a regular file of the project",
-                 assert_raises(Track::Error) { Track.read(@root, "TRACK/a.dl") }.message
-    assert_equal item(:a), Track.read(@root, "track/a.dl")
+    assert_equal "track: TRACK/a/a.dl is not a regular file of the project",
+                 assert_raises(Track::Error) { Track.read(@root, "TRACK/a/a.dl") }.message
+    assert_equal item(:a), Track.read(@root, "track/a/a.dl")
   end
 
   def test_a_project_escape_prints_every_line
     marked = ->(line) { "> #{line}" }
     assert_equal [0, "> a medium a\n> state: open\n", ""], run_command(%w[a], { "a.dl" => item(:a) }, escape: marked)
     assert_equal [1, "", "> track: no item b\n"], run_command(%w[b], { "a.dl" => item(:a) }, escape: marked)
+  end
+
+  # Each misplaced row's case, and the lines of its refusal.
+  def misplaced = [
+    [{ "a/b.dl" => item(:a) },
+     ["track/a/b.dl:1: a item row of item a, which belongs in an area's a.dl", "track/a/b.dl: states no item b"]],
+    [{ "a/a.dl" => item(:a) + item(:b) },
+     ["track/a/a.dl:3: a item row of item b, which belongs in an area's b.dl"]],
+    [{ "a/a.dl" => item(:a), "facts.dl" => item(:b) },
+     ["track/facts.dl:1: a item row of item b, which belongs in an area's b.dl"]],
+    [{ "a/a.dl" => item(:a) + "criterion(id: \"c\", milestone: \"1.0\").\n" },
+     ["track/a/a.dl:3: a criterion row is of no item, so it belongs in a file of the facts directory itself"]]
+  ]
+
+  def test_an_item_lives_in_the_file_named_after_it
+    misplaced.each { |facts, lines| assert_equal lines.join("\n"), refusal(facts, raw: true) }
+    project({ "a/a.dl" => item(:a, "  needs(on: :b).\n"), "b/b.dl" => item(:b), "a/README.md" => "# area a\n", "c.dl" => TAGS })
+    assert_equal %i[a b], Track.check(root: @root).rows(:item).map(&:id).sort
+  end
+
+  # The seeded fault: without the placement check, each misplaced case
+  # passes the rules.
+  def test_seeded_fault_in_the_placement_check
+    original = Track.method(:misplaced)
+    swap_misplaced { |*| [] }
+    misplaced.each { |facts, _| Track.check(root: project(facts, raw: true)) }
+  ensure
+    swap_misplaced(&original)
+  end
+
+  def swap_misplaced(&check)
+    Track.singleton_class.send(:remove_method, :misplaced)
+    Track.singleton_class.send(:define_method, :misplaced, &check)
+  end
+
+  def test_an_area_holds_files_only
+    project({ "a/a.dl" => item(:a), "a/deeper/b.dl" => item(:b) })
+    assert_equal "track: track/a/deeper is not a regular file of the project", assert_raises(Track::Error) { Track.check(root: @root) }.message
+    FileUtils.rm_r(File.join(@root, "track/a/deeper"))
+    File.symlink(File.join(@root, "track/a"), File.join(@root, "track/b"))
+    assert_equal "track: track/b is not a regular file of the project", assert_raises(Track::Error) { Track.check(root: @root) }.message
+  end
+
+  AREA = <<~DL
+    # Work on the parser.
+    #
+    # Each item is one change.
+
+    criterion(id: "c", milestone: "1.0").
+
+    # The first item.
+    item(id: :first, title: "first", severity: :high) {
+      body(text: """
+        # not a comment
+
+        two
+        """).
+    }
+
+    # A note between items, which travels with the next.
+
+    item(id: :second, title: "second", severity: :low).
+    tag_name(name: :bug). tag_name(name: :feature).
+    item(id: :third, title: "third", severity: :low) { tag(name: :bug). }
+  DL
+
+  def test_the_split_round_trips_every_item
+    plan = Track::Split.plan(AREA, name: "parser.dl")
+    assert_equal "Work on the parser.\n\nEach item is one change.\n", plan.readme
+    assert_equal %i[first second third], plan.items.map(&:first)
+    assert_equal "# The first item.\nitem(id: :first", plan.items[0][1][0, 33]
+    assert_equal "# A note between items, which travels with the next.\n\nitem(id: :second, title: \"second\", severity: :low).\n", plan.items[1][1]
+    assert_equal "criterion(id: \"c\", milestone: \"1.0\").\n\ntag_name(name: :bug). tag_name(name: :feature).\n", plan.rest
+    statements = ->(*texts) { texts.flat_map { Strata.parse(_1, role: :facts) }.map(&:to_s).sort }
+    assert_equal statements.(AREA), statements.(plan.rest, *plan.items.map(&:last))
+  end
+
+  def test_the_split_command
+    write("track/parser.dl", AREA)
+    split = ->(*files) { [Track::Split.main(files, root: @root, err: (err = StringIO.new)), err.string] }
+    assert_equal [0, ""], split.("track/parser.dl")
+    assert_equal %w[README.md first.dl second.dl third.dl], Dir.children(File.join(@root, "track/parser")).sort
+    assert_equal %i[first second third], Track.check(root: @root).rows(:item).map(&:id).sort
+    write("track/parser.dl", AREA)
+    assert_equal [0, ""], split.("track/parser.dl")
+    write("track/parser.dl", AREA.sub("title: \"second\"", "title: \"2nd\""))
+    assert_equal [1, "track-split: track/parser/second.dl: exists with other text; merge it by hand\n"], split.("track/parser.dl")
+    assert_includes Track.read(@root, "track/parser/second.dl"), "title: \"second\""
+    write("track/parser.dl", AREA + item(:first))
+    assert_equal [1, "track-split: track/parser.dl: item first is stated twice\n"], split.("track/parser.dl")
+    assert_equal [2, "usage: track-split AREA.dl...\n"], split.("x")
   end
 
   PLAN = "## 0.2: First\n\n**Exit criteria.**\n\n* **wifi.** Wi-Fi works,\n  over two lines.\n* **doom.** Doom starts.\n\n" \

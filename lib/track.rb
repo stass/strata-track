@@ -44,11 +44,17 @@ module Track
 
   module_function
 
-  # The model of the project's facts when they hold, else Track::Error.
+  # The model of the project's facts when they hold, each item in the
+  # file named after it, else Track::Error.
   def check(root:, facts: FACTS, extension: NONE)
     program = Strata.program(files: [RULES], text: [extension.rules], name: "(extension)",
                              statements: extension.statements.call(root))
-    model = Strata.database(program, **sources(root, facts)).check!
+    files = sources(root, facts)
+    database = Strata.database(program, text: files.map(&:text), name: files.map(&:name))
+    placed = misplaced(database, files)
+    raise Error, placed.join("\n") unless placed.empty?
+
+    model = database.check!
     found = extension.findings.call(model, root)
     raise Error, found.map { escape(_1) }.join("\n") unless found.empty?
 
@@ -128,17 +134,66 @@ module Track
   end
   private_class_method :usage
 
-  # Every entry of the facts directory whose name ends in .dl, in name
-  # order, read as a project file: a link or a special file is refused,
-  # not skipped. A name that starts with a dot, such as an editor's lock
-  # file, is not a facts file.
+  # A facts file read: its name as messages print it, its text, and the
+  # item it holds, the file's name less .dl, or nil for a file of the
+  # facts directory itself, which holds facts of no item.
+  Source = Data.define(:name, :text, :item)
+
+  # The facts files, in name order: each .dl file of the facts directory,
+  # and each .dl file of each of its directories, the areas, one file an
+  # item. Any other regular file, such as an area's README.md, is not a
+  # facts file; an entry that is no regular file or directory, or a
+  # directory inside an area, is refused, not skipped, so no facts go
+  # unread. A name that starts with a dot, such as an editor's lock
+  # file, is no entry.
   def sources(root, facts)
     checked(root, facts, directory: true)
-    names = Dir.children(File.join(root, facts)).select { _1.end_with?(".dl") && !_1.start_with?(".") }.sort
-    relative = names.map { "#{facts}/#{_1}" }
-    { text: relative.map { listed(root, _1) }, name: relative.map { escape(_1) } }
+    entries(root, facts, areas: true).flat_map do |relative, stat|
+      next [[relative, nil]] unless stat.directory?
+
+      entries(root, relative, areas: false).map { |file, _| [file, File.basename(file, ".dl")] }
+    end.map { |relative, item| Source.new(name: escape(relative), text: listed(root, relative), item:) }
   end
   private_class_method :sources
+
+  # The .dl entries of a directory of the project, and with areas its
+  # directories, as [relative path, lstat] pairs in name order.
+  def entries(root, directory, areas:)
+    Dir.children(File.join(root, directory)).reject { _1.start_with?(".") }.sort.filter_map do |name|
+      relative = "#{directory}/#{name}"
+      stat = File.lstat(File.join(root, relative))
+      raise Error, not_a_file(relative) unless stat.file? || (areas && stat.directory?)
+
+      [relative, stat] if name.end_with?(".dl") || stat.directory?
+    end
+  rescue SystemCallError
+    raise Error, not_a_file(directory, directory: true)
+  end
+  private_class_method :entries
+
+  # Each row stated where it does not belong, one line each: every row of
+  # an item (the item itself, or a row whose item column names it) must
+  # be stated in that item's file, and every row of an item's file must
+  # be that item's, so the file named after an item holds the item and
+  # nothing else; and an item's file that states no item.
+  def misplaced(database, files)
+    owners = database.program.relations.transform_values { _1.column_names.index(_1.name == :item ? :id : :item) }
+    first = database.program.sources.size
+    stated = database.stated.filter_map { |row| [row, files.fetch(row.at.source - first)] if row.at.source >= first }
+    rows = stated.filter_map do |row, file|
+      index = owners.fetch(row.relation)
+      owner = index && row.values.fetch(index).to_s
+      next if owner == file.item
+
+      place = "#{file.name}:#{row.at.line}"
+      next "#{place}: a #{row.relation} row of item #{owner}, which belongs in an area's #{owner}.dl" if owner
+
+      "#{place}: a #{row.relation} row is of no item, so it belongs in a file of the facts directory itself"
+    end
+    holding = stated.filter_map { |row, file| file if row.relation == :item && row.values.fetch(owners.fetch(:item)).to_s == file.item }.to_set
+    rows + files.select(&:item).reject { holding.include?(_1) }.map { "#{_1.name}: states no item #{_1.item}" }
+  end
+  private_class_method :misplaced
 
   # A file read as read does, its name taken from its directory listing
   # and so spelled as the file system spells it.

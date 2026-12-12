@@ -1,0 +1,18 @@
+#!/usr/bin/env ruby
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Stanislav Sedov <stas@deglitch.com>
+# frozen_string_literal: true
+
+# Splits an area's facts file into one file per item (lib/track/split.rb),
+# run from the project's root:
+#
+#   track-split track/parser.dl   writes track/parser/ID.dl for each item
+#                                 and track/parser/README.md, then removes
+#                                 track/parser.dl, or keeps in it the
+#                                 facts of no item
+#
+# A refusal writes nothing for that file and exits 1.
+
+require_relative "../lib/track/split"
+
+exit Track::Split.main(ARGV, root: Dir.pwd, err: $stderr)

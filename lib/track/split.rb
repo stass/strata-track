@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Stanislav Sedov <stas@deglitch.com>
+# frozen_string_literal: true
+
+require "fileutils"
+require "strata"
+require "track"
+
+module Track
+  # One facts file of an area, as the tracker read it before an area was a
+  # directory (README.md, "The facts"), split into the files it is now:
+  # AREA/ID.dl for each item, holding the item's block and the comments
+  # above it; AREA/README.md for the file's leading comment; and AREA.dl
+  # for any facts of no item, kept where they were. A branch that appended
+  # an item to an area's file runs it on that file after rebasing.
+  #
+  # plan is the pure part: the files a text splits into, decided whole
+  # before anything is written. apply writes them, refusing the whole
+  # split when a file it would write exists with other text, so a split
+  # run twice, or over items already split, writes nothing new.
+  module Split
+    # What one area's text splits into: the README.md text or nil, each
+    # item's [id, text], and the text of the facts of no item or nil.
+    Plan = Data.define(:readme, :items, :rest)
+
+    # A line that is a comment, or only blanks.
+    COMMENT = /\A\s*#/
+    BLANK = /\A\s*\z/
+
+    module_function
+
+    # The command: track-split FILE..., each FILE an area's facts file
+    # (track/parser.dl), split beside it (track/parser/). Returns the
+    # exit status: 0, 1 on a refusal, 2 on a usage error.
+    def main(arguments, root:, err:)
+      return usage(err) if arguments.empty? || arguments.any? { _1.start_with?("-") || !_1.end_with?(".dl") }
+
+      arguments.each { |relative| apply(root, relative, plan(Track.read(root, relative), name: relative)) }
+      0
+    rescue Track::Error => e
+      e.message.each_line(chomp: true) { err.puts(Track.escape(_1)) }
+      1
+    end
+
+    # The files text splits into. Each statement's lines run from the
+    # comments above it, up to the next statement's; the comments above
+    # the first are its own only when no blank line parts them from it,
+    # and the lines before that are the file's leading comment. Two
+    # statements on one line, one of them an item's, are refused, as is
+    # an id stated twice. The facts of no item keep their lines as they
+    # were, items taken out from between them.
+    def plan(text, name:)
+      lines = text.lines
+      statements = Strata.parse(text, role: :facts, name:)
+      starts = statements.map { _1.at.line - 1 }
+      refuse(name, "an item shares a line with another statement") if
+        statements.each_cons(2).any? { |a, b| a.at.line == b.at.line && (id(a) || id(b)) }
+      firsts = starts.each_with_index.map { |start, index| attached(lines, start, after: index.zero? ? 0 : starts[index - 1] + 1, first: index.zero?) }
+      chunks = firsts.zip([*firsts.drop(1), lines.size]).map { |from, to| lines[from...to] }
+      items = statements.zip(chunks).filter_map { |statement, chunk| [id(statement), trimmed(chunk)] if id(statement) }
+      twice = items.map(&:first).tally.find { _2 > 1 }
+      refuse(name, "item #{twice.first} is stated twice") if twice
+      rest = statements.zip(chunks).reject { id(_1.first) }.flat_map(&:last)
+      Plan.new(readme: readme(lines[0...firsts.fetch(0, lines.size)]), items:, rest: rest.empty? ? nil : trimmed(rest))
+    rescue Strata::Error => e
+      raise Track::Error, e.message
+    end
+
+    # Where a statement's lines begin: after the code before it, over
+    # blank lines and comments; for the first statement, over the
+    # comments right above it only.
+    def attached(lines, start, after:, first:)
+      from = start
+      from -= 1 while from > after && (first ? lines[from - 1].match?(COMMENT) : lines[from - 1].match?(COMMENT) || lines[from - 1].match?(BLANK))
+      from += 1 while from < start && lines[from].match?(BLANK)
+      from
+    end
+    private_class_method :attached
+
+    # The id of an item's statement, a block or a lone fact, else nil.
+    def id(statement)
+      atom = statement.is_a?(Strata::Syntax::Block) ? statement.head : statement.atom
+      atom.relation == :item && atom.args.find { _1.column == :id }&.value&.value
+    end
+    private_class_method :id
+
+    def trimmed(lines) = lines.reverse.drop_while { _1.match?(BLANK) }.reverse.join.then { _1.end_with?("\n") ? _1 : "#{_1}\n" }
+    private_class_method :trimmed
+
+    # The leading comment as Markdown, each line less its "# ".
+    def readme(lines)
+      text = lines.map { _1.sub(/\A\s*# ?/, "").sub(/\A\s+\z/, "\n") }.join.strip
+      text.empty? ? nil : "#{text}\n"
+    end
+    private_class_method :readme
+
+    # Writes the plan beside the area's file and removes the file, or
+    # keeps it holding only the facts of no item.
+    def apply(root, relative, plan)
+      area = relative.delete_suffix(".dl")
+      writes = [*plan.items.map { |id, text| ["#{area}/#{id}.dl", text] }, *(plan.readme && [["#{area}/README.md", plan.readme]])]
+      clash = writes.find { |path, text| File.exist?(File.join(root, path)) && Track.read(root, path) != text }
+      refuse(clash.first, "exists with other text; merge it by hand") if clash
+      writes.each do |path, text|
+        FileUtils.mkdir_p(File.join(root, area))
+        File.write(File.join(root, path), text)
+      end
+      plan.rest ? File.write(File.join(root, relative), plan.rest) : File.delete(File.join(root, relative))
+    end
+    private_class_method :apply
+
+    def refuse(name, why) = raise(Track::Error, "track-split: #{Track.escape(name)}: #{why}")
+    private_class_method :refuse
+
+    def usage(err)
+      err.puts("usage: track-split AREA.dl...")
+      2
+    end
+    private_class_method :usage
+  end
+end

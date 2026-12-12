@@ -1,0 +1,4 @@
+item(id: :release_notes, title: "write the 1.0 release notes", severity: :low) {
+  serves(criterion: "docs").
+  needs(on: :streaming_parser).
+}

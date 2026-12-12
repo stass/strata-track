@@ -1,5 +1,3 @@
-# Work of docs/design-parser.md.
-
 item(id: :streaming_parser, title: "parse input as a stream, not whole", severity: :high) {
   serves(criterion: "stream").
   see(target: "docs/design-parser.md#streaming").
@@ -7,10 +5,4 @@ item(id: :streaming_parser, title: "parse input as a stream, not whole", severit
     Large inputs are read whole before parsing starts. The design's
     streaming section says what the reader keeps.
     """).
-}
-
-item(id: :guide_commands, title: "the guide's command reference", severity: :medium) {
-  serves(criterion: "docs").
-  needs(on: :streaming_parser).
-  tag(name: :planned_feature).
 }

@@ -49,17 +49,26 @@ tracked work edits `track/` in the same commit."
 
 ## The facts
 
-`track/*.dl` holds the facts, one file per area of the project (`parser.dl`,
-`release.dl`); the file an item sits in means nothing to the rules, and
-ids are unique across all files. One block per item keeps everything
-about it together, and keeps a merge conflict, when there is one, to a
-hunk. Inside a block each fact takes the item's id as its first column
+`track/` holds the facts. Each item is a file of its own,
+`track/AREA/ID.dl`, named after the item's id, in a directory for its
+area of the project (`track/parser/streaming_parser.dl`); an area's
+`README.md` says what the area is. A file named after an item holds that
+item's block and nothing else, and every row of an item is in the
+item's file, which the check refuses otherwise; facts of no item, such
+as the criteria, go in `.dl` files of `track/` itself
+(`track/release.dl`). So two branches that add items add different
+files and cannot conflict, and two that pick one id collide as one file.
+The area means nothing to the rules, and ids are unique across all
+areas. Inside a block each fact takes the item's id as its first column
 (Strata's blocks, R21 of its LANGUAGE.md).
 
 ```
-# track/parser.dl
+# track/release.dl
 criterion(id: "beta", milestone: "1.0").
+```
 
+```
+# track/parser/streaming_parser.dl
 item(id: :streaming_parser, title: "parse input as a stream, not whole", severity: :high) {
   serves(criterion: "beta").
   needs(on: :slow_parse).
@@ -68,7 +77,10 @@ item(id: :streaming_parser, title: "parse input as a stream, not whole", severit
     with the input. A streaming reader keeps one buffer.
     """).
 }
+```
 
+```
+# track/parser/slow_parse.dl
 item(id: :slow_parse, title: "a 10 MB input takes 4 s to parse", severity: :high) {
   idea(name: :h1, claim: "the lexer copies each token",
        verdict: :refuted, evidence: "profile 2026-12-01: copies are 3% of the time").
@@ -138,7 +150,10 @@ of output for each of its lines.
 
 The command reads `track.dl` from its own installation and, from the
 project, only regular files inside it: each entry of the facts directory
-whose name ends in `.dl`, and what an extension reads with `Track.read`.
+whose name ends in `.dl`, each such entry of each of its directories,
+and what an extension reads with `Track.read`. Any other regular file,
+such as an area's `README.md`, is no facts file; any other entry, a
+directory inside an area among them, is refused.
 Each component of a path must be an entry of its parent spelled exactly
 so, which keeps a file system that ignores case answering as one that
 does not, and is checked with `lstat`, and the file is opened
@@ -202,10 +217,25 @@ whose terminal output has an escaping function of its own; it defaults
 to `Track.escape`, which text from a file name or an argument has
 already passed where it entered a message.
 
+## Splitting an area's file
+
+Before an area was a directory it was one file, `track/AREA.dl`. A
+branch that appended an item to such a file converts it after rebasing:
+
+```
+track-split track/parser.dl
+```
+
+writes each of its items to `track/parser/ID.dl` and its leading comment
+to `track/parser/README.md`, and removes the file, or keeps in it the
+facts of no item. A file that exists with other text is refused, and
+nothing of that area's file is written, so the split is safe to run
+again; an item two branches both changed is merged by hand.
+
 ## Examples
 
 * [examples/project](examples/project): the stock command over
-  `track/*.dl`, criteria stated as facts. Run `track` in it.
+  `track/`, criteria stated as facts. Run `track` in it.
 * [examples/extension](examples/extension): criteria from a plan, and
   the `see` relation. Run `tools/track` in it.
 

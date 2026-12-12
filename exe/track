@@ -5,7 +5,7 @@
 
 # The work tracker (README.md), read-only, run from the project's root:
 #
-#   track       checks track/*.dl and prints the views
+#   track       checks track/ and prints the views
 #   track ID    checks them and prints one item
 #
 # A finding or refusal prints instead of any view and exits 1.

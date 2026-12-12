@@ -1,0 +1,3 @@
+item(id: :license_check, title: "which license the bundled fonts carry", severity: :medium) {
+  asks(question: "Ship the fonts under OFL-1.1, or drop them from the package?").
+}

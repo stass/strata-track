@@ -1,0 +1,10 @@
+item(id: :streaming_parser, title: "parse input as a stream, not whole", severity: :high) {
+  serves(criterion: "beta").
+  needs(on: :slow_parse).
+  body(text: """
+    Large inputs are read whole before parsing starts, so memory grows
+    with the input. A streaming reader keeps one buffer.
+
+    The cursor type already exists; only the reader changes.
+    """).
+}

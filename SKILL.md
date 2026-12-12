@@ -1,11 +1,11 @@
 ---
 name: track
-description: Read and update a project's work tracker, the Strata facts in its track/*.dl files - open work, what each item waits on, the exit criterion it serves, every idea tried about an issue with its verdict and evidence, and questions to the user. Use when choosing what to work on, when work is added, finished, dropped or re-planned, when an idea about an issue is tested, and when a question for the user comes up.
+description: Read and update a project's work tracker, the Strata facts in its track/ directory - open work, what each item waits on, the exit criterion it serves, every idea tried about an issue with its verdict and evidence, and questions to the user. Use when choosing what to work on, when work is added, finished, dropped or re-planned, when an idea about an issue is tested, and when a question for the user comes up.
 ---
 
 # The work tracker
 
-The project's open work is Datalog facts in `track/*.dl` (or the
+The project's open work is Datalog facts in `track/` (or the
 directory its own tracker command names, such as `docs/track`). The
 facts are the whole tracker: there is no other store, and the only way
 to change it is to edit those files, in the same commit as the work.
@@ -34,8 +34,10 @@ bug, a planned feature). Anything else, grep the `.dl` files.
 
 ## Writing
 
-Edit the `.dl` files by hand; there is no write command. Keep each item
-in one block in the file of its area:
+Edit the `.dl` files by hand; there is no write command. Each item is
+one block alone in its own file, `track/AREA/ID.dl`, named after its id,
+in the directory of its area; a new item is a new file. Facts of no
+item, such as criteria, go in `.dl` files of `track/` itself:
 
 ```
 item(id: :slow_parse, title: "a 10 MB input takes 4 s to parse", severity: :high) {

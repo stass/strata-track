@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Stanislav Sedov <stas@deglitch.com>
 
 # The work tracker's rules (README.md). The facts are a project's
-# track/*.dl files. An extension may add rules and state rows, such as
+# track/ files. An extension may add rules and state rows, such as
 # criterion rows read from the project's plan; a relation a rules source
 # states is one no facts file may state (Strata's R23).
 

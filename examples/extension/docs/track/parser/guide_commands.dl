@@ -1,0 +1,5 @@
+item(id: :guide_commands, title: "the guide's command reference", severity: :medium) {
+  serves(criterion: "docs").
+  needs(on: :streaming_parser).
+  tag(name: :planned_feature).
+}
