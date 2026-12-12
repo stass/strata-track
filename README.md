@@ -126,18 +126,24 @@ findings when there are any (exit status 1):
 ## The views
 
 ```
-track          the views
+track          the views, short
+track --all    the views, every item listed
 track ID       one item: title, state, criteria, what it needs and each
                one's state, what needs it, its question, its tags, its
                ideas, any extension relation, and its body
 track --tag T  the open items tagged T, by severity and then id
 ```
 
-`track` prints, one line per item (`id severity title`, by severity and
-then id): **on the user** (with each question), **ready**, **holds up**
-each milestone, **unserved criteria** and **out of ideas** (open, has
-ideas, none untested, confirmed or implemented). Any other question is
-answered by reading or grepping the facts.
+`track` prints the open and the closed items counted by severity, then
+the views, one line per item (`id severity title`, by severity and then
+id): **on the user** (with each question), **ready**, **holds up** each
+milestone, **unserved criteria** and **out of ideas** (open, has ideas,
+none untested, confirmed or implemented). Each view's heading counts its
+items by severity. The views are short: each lists only its critical and
+high items, then says how many of lower severity it leaves out, so the
+view a session reads every time stays a screen long; the questions on
+the user are always listed whole. `track --all` lists every item. Any
+other question is answered by reading or grepping the facts.
 
 Every line printed, findings and refusals included, is escaped: each
 control character, format character (bidirectional overrides included),

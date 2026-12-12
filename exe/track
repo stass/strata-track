@@ -5,8 +5,10 @@
 
 # The work tracker (README.md), read-only, run from the project's root:
 #
-#   track       checks track/ and prints the views
-#   track ID    checks them and prints one item
+#   track            checks track/ and prints the views, short
+#   track --all      checks them and prints the views whole
+#   track ID         checks them and prints one item
+#   track --tag T    checks them and prints the open items tagged T
 #
 # A finding or refusal prints instead of any view and exits 1.
 

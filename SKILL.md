@@ -17,7 +17,9 @@ Run `track` from the project's root (or the project's own command, such
 as `tools/track`):
 
 * **ready** is what can be worked on now: open, waiting on nothing,
-  asking nothing. Pick from the top; it is sorted by severity.
+  asking nothing. Pick from the top; it is sorted by severity. Each view
+  lists its critical and high items and counts the rest; `track --all`
+  lists them all.
 * **on the user** lists each question waiting on the user. Ask it; do
   not work around it.
 * **holds up M** is everything between milestone M and its exit: the

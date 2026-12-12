@@ -19,7 +19,7 @@ module Track
 
   RULES = File.expand_path("../track.dl", __dir__)
   FACTS = "track"
-  USAGE = "usage: track [ID | --tag NAME]"
+  USAGE = "usage: track [--all | ID | --tag NAME]"
 
   # What a project adds to the tracker (README.md, "The extension
   # point"): rules, a String of Strata rules text such as a relation's
@@ -41,6 +41,9 @@ module Track
   # The relations the item view prints by name; every other relation a
   # facts file may state with an item column prints in the generic form.
   SHOWN = %i[body closed needs serves asks idea tag].freeze
+
+  # The severities the short views list by item; the others they count.
+  LISTED = %i[critical high].freeze
 
   module_function
 
@@ -73,7 +76,8 @@ module Track
   def main(arguments, root:, out:, err:, facts: FACTS, extension: NONE, escape: method(:escape))
     # No item id begins with a hyphen, so such an argument is an option.
     view = case arguments
-           in [] then ->(model) { views(model) }
+           in [] then ->(model) { views(model, all: false) }
+           in ["--all"] then ->(model) { views(model, all: true) }
            in ["--tag", name] then ->(model) { tagged(model, name) }
            in [name] unless name.start_with?("-") then ->(model) { item(model, name) }
            else return usage(err)
@@ -225,22 +229,37 @@ module Track
     "track: #{escape(relative)} is not a #{directory ? 'directory' : 'regular file'} of the project"
   private_class_method :not_a_file
 
-  # The views, each a heading and one line per item, items by severity
-  # rank and then id.
-  def views(model)
+  # The views: the open and the closed items counted by severity, then
+  # each view as a heading that counts its items by severity and one line
+  # per item, by severity rank and then id. Short, as track prints them,
+  # a view lists only its critical and high items and says how many it
+  # leaves out; with all, as track --all prints them, every item. The
+  # questions on the user are always listed whole.
+  def views(model, all:)
     items = model.rows(:item).to_h { [_1.id, _1] }
     rank = model.rows(:severity).to_h { [_1.name, _1.rank] }
-    sorted = ->(ids) { ids.uniq.sort_by { [rank.fetch(items.fetch(_1).severity), _1] } }
-    listed = ->(ids) { sorted.call(ids).map { item_line(items.fetch(_1)) } }
+    sorted = ->(ids) { ids.uniq.map { items.fetch(_1) }.sort_by { [rank.fetch(_1.severity), _1.id] } }
+    counted = lambda do |ids|
+      tally = sorted.call(ids).map(&:severity).tally
+      rank.keys.sort_by { rank.fetch(_1) }.map { "#{tally.fetch(_1, 0)} #{_1}" }.join(", ")
+    end
+    view = lambda do |heading, ids|
+      listed = sorted.call(ids)
+      shown = all ? listed : listed.select { LISTED.include?(_1.severity) }
+      left = listed.size - shown.size
+      ["#{heading}: #{counted.call(ids)}", *shown.map { item_line(_1) },
+       *("  and #{left} of lower severity: track --all lists them" if left.positive?)]
+    end
     questions = model.rows(:on_user).to_h { [_1.item, _1.question] }
+    open = model.rows(:open).map(&:item)
     [
-      "on the user:", *sorted.call(questions.keys).flat_map { [item_line(items.fetch(_1)), "    #{questions.fetch(_1)}"] },
-      "ready:", *listed.call(model.rows(:ready).map(&:item)),
-      *model.rows(:holds_up).group_by(&:milestone).sort.flat_map do |milestone, rows|
-        ["holds up #{milestone}:", *listed.call(rows.map(&:item))]
-      end,
+      "open: #{counted.call(open)}",
+      "closed: #{counted.call(items.keys - open)}",
+      "on the user: #{questions.size}", *sorted.call(questions.keys).flat_map { [item_line(_1), "    #{questions.fetch(_1.id)}"] },
+      *view.call("ready", model.rows(:ready).map(&:item)),
+      *model.rows(:holds_up).group_by(&:milestone).sort.flat_map { |milestone, rows| view.call("holds up #{milestone}", rows.map(&:item)) },
       "unserved criteria:", *model.rows(:unserved).map { "  #{_1.criterion} #{_1.milestone}" },
-      "out of ideas:", *listed.call(model.rows(:out_of_ideas).map(&:item))
+      *view.call("out of ideas", model.rows(:out_of_ideas).map(&:item))
     ]
   end
   private_class_method :views

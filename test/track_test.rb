@@ -173,6 +173,35 @@ class TrackTest < Minitest::Test
     assert_equal [:stuck], model.rows(:out_of_ideas).map(&:item)
   end
 
+  def test_the_short_view_counts_and_lists_critical_and_high
+    facts = { "a.dl" => "criterion(id: \"c\", milestone: \"1.0\").\n" +
+                        item(:urgent, severity: :critical) + item(:big, severity: :high) + item(:mid) +
+                        item(:small, severity: :low) + item(:asking, "  asks(question: \"q\").\n", severity: :low) +
+                        item(:later, "  serves(criterion: \"c\").\n  needs(on: :small).\n", severity: :low) +
+                        item(:done, "  closed(as: :done, note: \"n\").\n", severity: :high) }
+    status, out, = run_command([], facts)
+    assert_equal 0, status
+    assert_equal <<~VIEW, out
+      open: 1 critical, 1 high, 1 medium, 3 low
+      closed: 0 critical, 1 high, 0 medium, 0 low
+      on the user: 1
+        asking low asking
+          q
+      ready: 1 critical, 1 high, 1 medium, 1 low
+        urgent critical urgent
+        big high big
+        and 2 of lower severity: track --all lists them
+      holds up 1.0: 0 critical, 0 high, 0 medium, 2 low
+        and 2 of lower severity: track --all lists them
+      unserved criteria:
+      out of ideas: 0 critical, 0 high, 0 medium, 0 low
+    VIEW
+    _, all, = run_command(["--all"], facts)
+    assert_includes all, "ready: 1 critical, 1 high, 1 medium, 1 low\n  urgent critical urgent\n  big high big\n" \
+                         "  mid medium mid\n  small low small\nholds up"
+    assert_includes all, "holds up 1.0: 0 critical, 0 high, 0 medium, 2 low\n  later low later\n  small low small\n"
+  end
+
   def test_item_view_prints_the_body_and_extension_relations
     facts = { "a.dl" => item(:a, "  see(path: \"doc.md\").\n  body(text: \"\"\"\n    one\n\n    two\n    \"\"\").\n") }
     status, out, = run_command(["a"], facts, extension: Track::Extension.new(rules: "relation see(item: item, path: string)."))
@@ -227,7 +256,7 @@ class TrackTest < Minitest::Test
     status, out, err = run_command([], { "a.dl" => item(:a, "  needs(on: :a).\n") })
     assert_equal [1, ""], [status, out]
     assert_match(/needs_cycle/, err)
-    usage = [2, "", "usage: track [ID | --tag NAME]\n"]
+    usage = [2, "", "usage: track [--all | ID | --tag NAME]\n"]
     assert_equal usage, run_command(%w[a b], {})
     assert_equal usage, run_command(%w[--help], {})
     assert_equal usage, run_command(%w[--tag], {})
