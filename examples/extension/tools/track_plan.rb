@@ -2,11 +2,11 @@
 # Copyright (c) 2026 Stanislav Sedov <stas@deglitch.com>
 # frozen_string_literal: true
 
-# The project's extension of the tracker (README.md, "The extension
-# point"), as erXos's tracker has it: the criterion rows are the keywords
-# of docs/plan.md's exit criteria, stated beside the rules so no facts
-# file can invent one, and an item may link the document it concerns
-# with see, which the project's link check judges.
+# A project's extension of the tracker (README.md, "The extension
+# point"): the criterion rows are the keywords of docs/plan.md's exit
+# criteria, stated beside the rules so no facts file can invent one,
+# the project names its tags, and an item may link the document it
+# concerns with see, whose target must be a file of the project.
 module TrackPlan
   PLAN = "docs/plan.md"
   # A plan line that opens a criterion, and the bold keyword it may open with.
@@ -66,8 +66,8 @@ module TrackPlan
   SEE = %r{\A(?<path>[\w.-]+(?:/[\w.-]+)*)(?:#(?<anchor>[\w-]+))?\z}
 
   # Each see target must be of SEE form and its path a regular file of
-  # the project. erXos calls its own link checker here, which also checks
-  # the anchor against the document's headings.
+  # the project. A project with a link checker of its own would call it
+  # here, to check the anchor against the document's headings too.
   def findings(model, root)
     model.rows(:see).filter_map do |see|
       form = SEE.match(see.target) or next "track: item #{see.item} sees #{see.target}, which is no path[#anchor]"
@@ -80,9 +80,7 @@ module TrackPlan
 
   # The project's tags, the kinds of open work it names, and see.
   RULES = <<~DL
-    tag_name(name: :major_initiative). tag_name(name: :stopgap_replacement).
-    tag_name(name: :bug).              tag_name(name: :security_residual).
-    tag_name(name: :planned_feature).
+    tag_name(name: :bug). tag_name(name: :feature). tag_name(name: :investigation).
     relation see(item: item, target: string).
   DL
 

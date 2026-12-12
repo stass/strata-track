@@ -176,29 +176,33 @@ module Track
   end
   private_class_method :entries
 
-  # Each row stated where it does not belong, one line each: every row of
-  # an item (the item itself, or a row whose item column names it) must
-  # be stated in that item's file, and every row of an item's file must
-  # be that item's, so the file named after an item holds the item and
-  # nothing else; and an item's file that states no item.
+  # The placement check: each row stated where it does not belong, one
+  # line each. Every row of an item (the item itself, or a row whose item
+  # column names it) must be stated in that item's file, and every row of
+  # an item's file must be that item's, so the file named after an item
+  # holds the item and nothing else; and an item's file that states no
+  # item. A misplaced row names the file it belongs in: the item's own
+  # file where one states it, else AREA/ID.dl. The rules cannot see
+  # which file a row came from, so check runs this over the database
+  # before them.
   def misplaced(database, files)
     owners = database.program.relations.transform_values { _1.column_names.index(_1.name == :item ? :id : :item) }
     first = database.program.sources.size
     stated = database.stated.filter_map { |row| [row, files.fetch(row.at.source - first)] if row.at.source >= first }
+    homes = stated.filter_map { |row, file| file if row.relation == :item && row.values.fetch(owners.fetch(:item)).to_s == file.item }
+    home = homes.to_h { [_1.item, _1.name] }
     rows = stated.filter_map do |row, file|
       index = owners.fetch(row.relation)
       owner = index && row.values.fetch(index).to_s
       next if owner == file.item
 
       place = "#{file.name}:#{row.at.line}"
-      next "#{place}: item #{escape(owner)}'s #{row.relation} row belongs in its own file, AREA/#{escape(owner)}.dl" if owner
+      next "#{place}: item #{escape(owner)}'s #{row.relation} row belongs in its own file, #{home.fetch(owner) { "AREA/#{escape(owner)}.dl" }}" if owner
 
       "#{place}: #{row.relation} is of no item, so its row belongs in a .dl file of the facts directory itself"
     end
-    holding = stated.filter_map { |row, file| file if row.relation == :item && row.values.fetch(owners.fetch(:item)).to_s == file.item }.to_set
-    rows + files.select(&:item).reject { holding.include?(_1) }.map { "#{_1.name}: states no item #{escape(_1.item)}" }
+    rows + (files.select(&:item) - homes).map { "#{_1.name}: states no item #{escape(_1.item)}" }
   end
-  private_class_method :misplaced
 
   def checked(root, relative, directory:)
     parts = relative.split("/", -1)

@@ -29,15 +29,35 @@ skill files) to read and update the items.
 
 ## Install
 
-strata-track needs Ruby 3.2 or later and Strata at commit `d8d9953` or
-later, which brought the text blocks the item bodies use.
+strata-track lives at <https://github.com/stass/strata-track>. It needs
+Ruby 3.2 or later and Strata, which lives at
+<https://github.com/stass/ruby-strata>, at commit
+`d8d9953d707bd1466d87eac0f42c84333fa26ca2` or later (that commit
+brought the text blocks the item bodies use). A project takes one copy
+of each, in one of two ways.
+
+**On `RUBYLIB`**: clone both, check Strata out at the commit, put both
+`lib/` directories on Ruby's load path and link the commands into
+your `PATH`:
 
 ```
 git clone https://github.com/stass/ruby-strata
-git clone <this repository> strata-track
+git -C ruby-strata checkout d8d9953d707bd1466d87eac0f42c84333fa26ca2
+git clone https://github.com/stass/strata-track
 export RUBYLIB=$PWD/ruby-strata/lib:$PWD/strata-track/lib
-ln -s $PWD/strata-track/exe/track ~/bin/track
+ln -s $PWD/strata-track/exe/track $PWD/strata-track/exe/track-split ~/bin/
 ```
+
+**Vendored**, for a project that must build offline: copy
+strata-track's `lib/`, `exe/` and `track.dl` into the project (for
+example under `tools/track/`), and Strata's `lib/` beside them, with a
+record of each repository, the commit imported and the SHA-256 of each
+file copied. `exe/track` loads `lib/track.rb` beside it and `track.dl`
+from the directory above `lib/`, so keep the three together, and put
+the vendored Strata's `lib/` on `RUBYLIB` or require it from the
+project's own command. An update re-imports both and rewrites the
+record in one commit; keep no second copy of the tracker or of
+`track.dl`.
 
 Then, in a project, make a `track/` directory at its root and put `.dl`
 files in it. Run `track` from the project's root.
@@ -202,15 +222,15 @@ whole, so a line feed in one cannot start a forged line. Either callable refuses
 raising `Track::Error`, and reads project files with `Track.read(root,
 path)`, which applies the rules above.
 
-[examples/extension](examples/extension) is erXos's tracker in this
-form: `tools/track_plan.rb` reads the criteria from the keywords of
-`docs/plan.md`'s exit-criteria lists (`* **stream.** ...`), refusing a
-keyed list with a criterion that lost its keyword, states its tag
-names, and adds `see`, a link from an item to the document it concerns,
-whose target must be `path[#anchor]` with the path a file of the
-project (erXos runs its own link checker there, which checks the anchor
-too). Its
-`tools/track` is the whole command:
+[examples/extension](examples/extension) is what a project's adapter
+looks like: `tools/track_plan.rb` reads the criteria from the keywords
+of `docs/plan.md`'s exit-criteria lists (`* **stream.** ...`), refusing
+a keyed list with a criterion that lost its keyword, states the
+project's tag names, and adds `see`, a link from an item to the
+document it concerns, whose target must be `path[#anchor]` with the
+path a file of the project (a project with a link checker of its own
+calls it there, to check the anchor too). Its `tools/track` is the
+whole command:
 
 ```ruby
 require "track"
@@ -239,7 +259,12 @@ writes each of its items to `track/parser/ID.dl` and its leading comment
 to `track/parser/README.md`, and removes the file, or keeps in it the
 facts of no item. A file that exists with other text is refused, and
 nothing of that area's file is written, so the split is safe to run
-again; an item two branches both changed is merged by hand.
+again; an item two branches both changed is merged by hand. A fact of an
+item written outside the item's block, such as a line
+`needs(item: :lexer, on: :buffer).` of its own, is no item's statement
+to the split, so it stays in `track/parser.dl`; `track` then refuses it
+and names the item's file, and it moves into the item's block there by
+hand.
 
 ## Examples
 

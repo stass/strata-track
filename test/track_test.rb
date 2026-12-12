@@ -297,7 +297,9 @@ class TrackTest < Minitest::Test
     [{ "a/a.dl" => item(:a), "facts.dl" => item(:b) },
      ["track/facts.dl:1: item b's item row belongs in its own file, AREA/b.dl"]],
     [{ "a/a.dl" => item(:a) + "criterion(id: \"c\", milestone: \"1.0\").\n" },
-     ["track/a/a.dl:3: criterion is of no item, so its row belongs in a .dl file of the facts directory itself"]]
+     ["track/a/a.dl:3: criterion is of no item, so its row belongs in a .dl file of the facts directory itself"]],
+    [{ "a/a.dl" => item(:a), "b/b.dl" => item(:b), "a.dl" => "needs(item: :a, on: :b).\n" },
+     ["track/a.dl:1: item a's needs row belongs in its own file, track/a/a.dl"]]
   ]
 
   def test_an_item_lives_in_the_file_named_after_it
@@ -306,19 +308,16 @@ class TrackTest < Minitest::Test
     assert_equal %i[a b], Track.check(root: @root).rows(:item).map(&:id).sort
   end
 
-  # The seeded fault: without the placement check, each misplaced case
-  # passes the rules.
-  def test_seeded_fault_in_the_placement_check
-    original = Track.method(:misplaced)
-    swap_misplaced { |*| [] }
-    misplaced.each { |facts, _| Track.check(root: project(facts, raw: true)) }
-  ensure
-    swap_misplaced(&original)
-  end
-
-  def swap_misplaced(&check)
-    Track.singleton_class.send(:remove_method, :misplaced)
-    Track.singleton_class.send(:define_method, :misplaced, &check)
+  # The placement check on its own, over the database the rules check:
+  # it refuses each misplaced case with its lines, and the rules alone
+  # accept every one, so the placement check is what refuses them.
+  def test_the_placement_check_alone_refuses_each_case
+    misplaced.each do |facts, lines|
+      files = facts.sort.map { |name, text| Track::Source.new(name: "track/#{name}", text:, item: name.include?("/") ? File.basename(name, ".dl") : nil) }
+      database = Strata.database(Strata.program(files: [Track::RULES]), text: files.map(&:text), name: files.map(&:name))
+      assert_equal lines, Track.misplaced(database, files)
+      database.check!
+    end
   end
 
   def test_an_area_holds_files_only
