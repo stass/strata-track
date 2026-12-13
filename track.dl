@@ -4,7 +4,8 @@
 # The work tracker's rules (README.md). The facts are a project's
 # track/ files. An extension may add rules and state rows, such as
 # criterion rows read from the project's plan; a relation a rules source
-# states is one no facts file may state (Strata's R23).
+# states or a rule derives is one no facts file may state (lib/track.rb,
+# the placement check).
 
 # Closed sets: a value outside them is a Dangling finding.
 # A severity's rank orders the views, most severe first.
@@ -23,6 +24,8 @@ relation tag_name(name: symbol).
 
 # A milestone's exit criteria, stated in a facts file or by an extension.
 relation criterion(id: string, milestone: string) lone per id.
+# A criterion that is met: done, so no item need serve it.
+relation met(criterion: criterion).
 
 # The items.
 relation item(id: symbol, title: string, severity: severity) lone per id.
@@ -53,16 +56,19 @@ on_user(item:, question:) if open(item:), asks(item:, question:).
 relation open_tagged(item: item, tag: tag_name).
 open_tagged(item:, tag:) if open(item:), tag(item:, name: tag).
 
-# What holds a milestone up: open items serving its criteria, and what they wait on.
+# What holds a milestone up: open items serving its unmet criteria, and
+# what they wait on. A met criterion holds nothing up.
 relation holds_up(item: item, milestone: string).
-holds_up(item:, milestone:) if open(item:), serves(item:, criterion: c), criterion(id: c, milestone:).
+holds_up(item:, milestone:) if open(item:), serves(item:, criterion: c), criterion(id: c, milestone:),
+                               not met(criterion: c).
 holds_up(item: on, milestone:) if holds_up(item:, milestone:), waits(item:, on:).
 
-# Criteria no open item serves.
+# Criteria neither met nor served by an open item.
 relation served(criterion: criterion).
 served(criterion:) if serves(item:, criterion:), open(item:).
 relation unserved(criterion: criterion, milestone: string).
-unserved(criterion: id, milestone:) if criterion(id:, milestone:), not served(criterion: id).
+unserved(criterion: id, milestone:) if criterion(id:, milestone:), not served(criterion: id),
+                                       not met(criterion: id).
 
 # An open item out of ideas: it has ideas, and none is untested, confirmed or implemented.
 relation hopeful(item: item).

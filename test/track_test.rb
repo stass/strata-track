@@ -67,9 +67,9 @@ class TrackTest < Minitest::Test
   end
 
   def test_dangling_values
-    assert_match(%r{track/a/a\.dl:2:\d+: .*criterion is not in its domain}, refusal({ "a.dl" => item(:a, "  serves(criterion: \"x\").\n") }))
-    assert_match(/on is not in its domain/, refusal({ "a.dl" => item(:a, "  needs(on: :b).\n") }))
-    assert_match(/severity is not in its domain/, refusal({ "a.dl" => item(:a, severity: :urgent) }))
+    assert_match(%r{track/a/a\.dl:2:\d+: .*no row of criterion begins with its criterion}, refusal({ "a.dl" => item(:a, "  serves(criterion: \"x\").\n") }))
+    assert_match(/no row of item begins with its on/, refusal({ "a.dl" => item(:a, "  needs(on: :b).\n") }))
+    assert_match(/no row of severity begins with its severity/, refusal({ "a.dl" => item(:a, severity: :urgent) }))
   end
 
   def test_duplicates
@@ -172,6 +172,19 @@ class TrackTest < Minitest::Test
     assert_equal %i[base blocked], model.rows(:holds_up, milestone: "1.0").map(&:item).sort
     assert_equal ["d"], model.rows(:unserved).map(&:criterion)
     assert_equal [:stuck], model.rows(:out_of_ideas).map(&:item)
+    # A met criterion is neither unserved nor holds its milestone up.
+    met = Track.check(root: project(facts.merge("b.dl" => "met(criterion: \"d\"). met(criterion: \"c\").\n")))
+    assert_empty met.rows(:unserved).to_a
+    assert_empty met.rows(:holds_up, milestone: "1.0").to_a
+  end
+
+  # A facts file states no row of a relation the rules state or derive.
+  def test_a_facts_file_states_no_ruled_relation
+    refused = ->(facts) { assert_raises(Track::Error) { Track.check(root: project(facts)) }.message }
+    assert_equal "track/a.dl:1: a facts file may not state severity, which the rules state or derive",
+                 refused.({ "a.dl" => "severity(name: :trivial, rank: 4).\n" })
+    assert_equal "track/a/a.dl:2: a facts file may not state open, which the rules state or derive",
+                 refused.({ "a/a.dl" => item(:a, "  open().\n") })
   end
 
   def test_the_short_view_counts_and_lists_critical_and_high
@@ -266,7 +279,7 @@ class TrackTest < Minitest::Test
   TAGS = "tag_name(name: :bug). tag_name(name: :feature).\n"
 
   def test_tags
-    assert_match(/tag.*name is not in its domain/, refusal({ "a.dl" => item(:a, "  tag(name: :bug).\n") }))
+    assert_match(/no row of tag_name begins with its name/, refusal({ "a.dl" => item(:a, "  tag(name: :bug).\n") }))
     facts = { "a.dl" => TAGS + item(:a, "  tag(name: :bug).\n") +
                         item(:b, "  tag(name: :bug).\n  tag(name: :feature).\n", severity: :high) +
                         item(:c, "  tag(name: :bug).\n  closed(as: :done, note: \"n\").\n") }
@@ -418,14 +431,14 @@ class TrackTest < Minitest::Test
   def test_the_extension
     assert_equal %w[doom wifi], plan_check({}).rows(:criterion).map(&:id).sort
     refused = ->(facts, **options) { assert_raises(Track::Error) { plan_check(facts, **options) }.message }
-    assert_match(/a facts source may not state criterion/, refused.({ "a.dl" => "criterion(id: \"x\", milestone: \"0.2\").\n" }))
+    assert_match(/a facts file may not state criterion, which the rules state or derive/, refused.({ "a.dl" => "criterion(id: \"x\", milestone: \"0.2\").\n" }))
     assert_equal "docs/plan.md:7: an exit criterion without a keyword in a list that has them",
                  refused.({}, plan: PLAN.sub("**doom.** ", ""))
     assert_equal "track: nowhere.md is not a regular file of the project (see of a)",
                  refused.({ "a.dl" => item(:a, "  see(target: \"nowhere.md#x\").\n") })
     assert_equal "track: item a sees a b.md, which is no path[#anchor]",
                  refused.({ "a.dl" => item(:a, "  see(target: \"a b.md\").\n") })
-    assert_match(/tag.*name is not in its domain/, refused.({ "a.dl" => item(:a, "  tag(name: :nope).\n") }))
+    assert_match(/no row of tag_name begins with its name/, refused.({ "a.dl" => item(:a, "  tag(name: :nope).\n") }))
     assert_equal [:bug], plan_check({ "a.dl" => item(:a, "  tag(name: :bug).\n") }).rows(:tag).map(&:name)
   end
 end

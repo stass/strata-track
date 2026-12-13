@@ -177,21 +177,27 @@ module Track
   private_class_method :entries
 
   # The placement check: each row stated where it does not belong, one
-  # line each. Every row of an item (the item itself, or a row whose item
-  # column names it) must be stated in that item's file, and every row of
-  # an item's file must be that item's, so the file named after an item
-  # holds the item and nothing else; and an item's file that states no
-  # item. A misplaced row names the file it belongs in: the item's own
-  # file where one states it, else AREA/ID.dl. The rules cannot see
-  # which file a row came from, so check runs this over the database
-  # before them.
+  # line each. A facts file states no row of a relation the rules state
+  # or derive, track.dl's or an extension's, so no facts file can invent
+  # a severity, a derived row or a criterion an extension reads from the
+  # project's plan. Every row of an item (the item itself, or a row
+  # whose item column names it) must be stated in that item's file, and
+  # every row of an item's file must be that item's, so the file named
+  # after an item holds the item and nothing else; and an item's file
+  # that states no item. A misplaced row names the file it belongs in:
+  # the item's own file where one states it, else AREA/ID.dl. The rules
+  # cannot see which file a row came from, so check runs this over the
+  # database before them.
   def misplaced(database, files)
     owners = database.program.relations.transform_values { _1.column_names.index(_1.name == :item ? :id : :item) }
     first = database.program.sources.size
     stated = database.stated.filter_map { |row| [row, files.fetch(row.at.source - first)] if row.at.source >= first }
     homes = stated.filter_map { |row, file| file if row.relation == :item && row.values.fetch(owners.fetch(:item)).to_s == file.item }
     home = homes.to_h { [_1.item, _1.name] }
+    fixed = ruled(database.program)
     rows = stated.filter_map do |row, file|
+      next "#{file.name}:#{row.at.line}: a facts file may not state #{row.relation}, which the rules state or derive" if fixed.include?(row.relation)
+
       index = owners.fetch(row.relation)
       owner = index && row.values.fetch(index).to_s
       next if owner == file.item
@@ -203,6 +209,12 @@ module Track
     end
     rows + (files.select(&:item) - homes).map { "#{_1.name}: states no item #{escape(_1.item)}" }
   end
+
+  # The relations the program's rules sources state rows of or its rules
+  # derive: track.dl's closed sets and views, and an extension's rows.
+  def ruled(program) =
+    [*program.facts.map(&:relation), *program.rules.map { _1.statement.head.relation }].uniq
+  private_class_method :ruled
 
   def checked(root, relative, directory:)
     parts = relative.split("/", -1)
@@ -306,9 +318,9 @@ module Track
   # The item's rows of the relations an extension declares for facts
   # files to state: "see: docs/parser.md", the item column left out.
   def extended(model, id)
-    stated = model.program.fixed_relations
+    fixed = ruled(model.program)
     model.program.relations.values
-         .select { _1.by_name.key?(:item) && !SHOWN.include?(_1.name) && !stated.key?(_1.name) }
+         .select { _1.by_name.key?(:item) && !SHOWN.include?(_1.name) && !fixed.include?(_1.name) }
          .sort_by(&:name)
          .flat_map { |relation| model.rows(relation.name, item: id).map { "#{relation.name}: #{_1.to_h.except(:item).values.join(' ')}" } }
   end

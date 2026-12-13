@@ -74,7 +74,8 @@ id as its first column without writing it:
 | `tag(name: :bug)` | a kind of work the project names with `tag_name` | |
 | `closed(as:, note:)` | `:done`, `:dropped` or `:superseded`, with why | one |
 
-Outside items: `criterion(id: "beta", milestone: "1.0")` and
+Outside items: `criterion(id: "beta", milestone: "1.0")`,
+`met(criterion: "beta")` once a criterion is met, and
 `tag_name(name: :bug)`.
 
 ## The adapter seam
@@ -107,10 +108,10 @@ out of the tracker.
 * **on the user**: every item with an `asks`, with its question, always
   listed whole;
 * **ready**: open, waiting on nothing, asking nothing;
-* **holds up M**: the open items serving milestone M's criteria and
-  every open item they wait on;
-* **unserved criteria**: criteria no open item works toward (met, or an
-  item is missing);
+* **holds up M**: the open items serving milestone M's unmet criteria
+  and every open item they wait on;
+* **unserved criteria**: criteria neither met nor worked toward by an
+  open item (state `met`, or an item is missing);
 * **out of ideas**: open items whose ideas are all refuted or
   inconclusive; they need a new idea, not another run.
 
@@ -123,7 +124,8 @@ needs and what needs it, question, ideas with evidence, body). Read
 
 A finding (an unknown id or criterion, a value outside its set, a
 duplicate, a cycle of `needs`, an open item needing a dropped one, a
-misplaced row) prints instead of the views, with its file and line,
+misplaced row, a facts-file row of a relation the rules state or
+derive) prints instead of the views, with its file and line,
 and exits 1. Run `track` after every edit and fix findings before
 committing.
 

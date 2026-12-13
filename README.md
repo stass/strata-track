@@ -12,9 +12,9 @@ It answers, from any checkout:
 
 * what can be worked on now: open, waiting on nothing, asking nothing;
 * what waits on the user, with the question;
-* what holds up a milestone: the open items serving its exit criteria,
+* what holds up a milestone: the open items serving its unmet exit criteria,
   and every open item they wait on;
-* which exit criteria no open item serves;
+* which exit criteria are neither met nor served by an open item;
 * which investigations have run out of ideas.
 
 The facts are the tracker. A commit that adds, closes or re-plans work
@@ -120,6 +120,7 @@ item(id: :slow_parse, title: "a 10 MB input takes 4 s to parse", severity: :high
 | `idea(name:, claim:, verdict:, evidence:)` | an idea about the item; verdict `:untested`, `:confirmed`, `:refuted`, `:inconclusive` or `:implemented` | one per name |
 | `closed(as:, note:)` | the item is closed `:done`, `:dropped` or `:superseded`, with why | one per item |
 | `criterion(id:, milestone:)` | an exit criterion of a milestone (a string id, so `first-boot` works) | one per id |
+| `met(criterion:)` | the criterion is met, so the **unserved criteria** view leaves it out; items may still name it | |
 | `tag_name(name:)` | a kind of open work the project names (`:bug`, `:feature`), stated once in a facts file or by an extension | |
 | `tag(name:)` | the item is of that kind; an item carries any number of tags | |
 
@@ -138,6 +139,8 @@ findings when there are any (exit status 1):
   (`Duplicate`); a `Dangling` finding or a parse error names the facts
   file, line and column, while a `Duplicate` names the rule of
   `track.dl` it breaks and the duplicated key;
+* a facts file's row of a relation the rules state or derive, such as
+  `severity`, `open`, or a criterion an extension reads from the plan;
 * `needs_cycle`: an item that waits, through any chain, on itself, so it
   could never become ready;
 * `needs_gone`: an open item that needs a dropped or superseded one,
@@ -157,13 +160,14 @@ track --tag T  the open items tagged T, by severity and then id
 `track` prints the open and the closed items counted by severity, then
 the views, one line per item (`id severity title`, by severity and then
 id): **on the user** (with each question), **ready**, **holds up** each
-milestone, **unserved criteria** and **out of ideas** (open, has ideas,
-none untested, confirmed or implemented). Each view's heading counts its
-items by severity. The views are short: each lists only its critical and
-high items, then says how many of lower severity it leaves out, so the
-view a session reads every time stays a screen long; the questions on
-the user are always listed whole. `track --all` lists every item. Any
-other question is answered by reading or grepping the facts.
+milestone, **unserved criteria** (neither met nor served) and **out of
+ideas** (open, has ideas, none untested, confirmed or implemented). Each
+view's heading counts its items by severity. The views are short: each
+lists only its critical and high items, then says how many of lower
+severity it leaves out, so the view a session reads every time stays a
+screen long; the questions on the user are always listed whole.
+`track --all` lists every item. Any other question is answered by reading or
+grepping the facts.
 
 Every line printed, findings and refusals included, is escaped: each
 control character, format character (bidirectional overrides included),
@@ -214,7 +218,8 @@ to none), and a
 project states its `tag_name` rows there.
 `statements` returns rows the project derives from its own files; they
 enter the program beside the rules, so no facts file may state their
-relation (Strata's R23): a project whose criteria come from its plan
+relation (a facts file's row of a relation the rules state or derive
+is a misplaced row): a project whose criteria come from its plan
 cannot have a facts file invent one. `findings` runs the project's own
 checks on the checked model and returns one line per finding, which
 fails the check as a rule's finding does; each finding is escaped
