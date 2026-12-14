@@ -204,7 +204,7 @@ with an extension:
 ```ruby
 Track::Extension.new(
   rules: "relation see(item: item, target: string).", # Strata rules text
-  statements: ->(root) { [...] },                       # rows, built with Track.fact
+  statements: { criterion: ->(root) { [...] } },        # owned relations' rows
   findings: ->(model, root) { [...] }                   # one line per finding
 )
 ```
@@ -216,16 +216,19 @@ stated in that item's file (a row belongs to the item its `item` column
 names, so a relation that names an item under another column belongs
 to none), and a
 project states its `tag_name` rows there.
-`statements` returns rows the project derives from its own files; they
-enter the program beside the rules, so no facts file may state their
-relation (a facts file's row of a relation the rules state or derive
-is a misplaced row): a project whose criteria come from its plan
-cannot have a facts file invent one. `findings` runs the project's own
-checks on the checked model and returns one line per finding, which
-fails the check as a rule's finding does; each finding is escaped
-whole, so a line feed in one cannot start a forged line. Either callable refuses by
-raising `Track::Error`, and reads project files with `Track.read(root,
-path)`, which applies the rules above.
+`statements` maps each relation the project owns to a callable that
+returns its rows, as Hashes of column values, derived from the project's
+own files; they enter the program beside the rules. No facts file may
+state an owned relation, whether or not the callable returns rows (a
+facts file's row of a relation the rules state or derive, or the
+extension owns, is a misplaced row): a project whose criteria come from
+its plan cannot have a facts file invent one, even before the plan lists
+any. Owning a relation no rule declares is refused. `findings` runs the
+project's own checks on the checked model and returns one line per
+finding, which fails the check as a rule's finding does; each finding is
+escaped whole, so a line feed in one cannot start a forged line. Either
+callable refuses by raising `Track::Error`, and reads project files with
+`Track.read(root, path)`, which applies the rules above.
 
 [examples/extension](examples/extension) is what a project's adapter
 looks like: `tools/track_plan.rb` reads the criteria from the keywords

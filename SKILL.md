@@ -89,8 +89,10 @@ err:)`. What the project supplies, each part optional:
 * `extension: Track::Extension.new(rules:, statements:, findings:)`:
   `rules` is Strata text adding the project's relations (say, a `see`
   link from an item to a document) and its `tag_name` rows;
-  `statements` derives rows from the project's own files, such as exit
-  criteria read from its plan, so no facts file can invent one;
+  `statements` maps each relation the project owns to a callable that
+  derives its rows from the project's own files, such as exit criteria
+  read from its plan, so no facts file can state one, whether or not
+  the plan lists any;
   `findings` runs the project's own checks and returns one line per
   finding. Both callables read files only through `Track.read(root,
   path)` and refuse by raising `Track::Error`;

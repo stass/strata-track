@@ -58,8 +58,8 @@ module TrackPlan
     list
   end
 
-  def statements(root) =
-    criteria(Track.read(root, PLAN)).map { Track.fact(:criterion, id: _1.id, milestone: _1.milestone) }
+  def criterion_rows(root) =
+    criteria(Track.read(root, PLAN)).map { { id: _1.id, milestone: _1.milestone } }
 
   # A see target: names, one or more, separated by slashes, then an
   # optional anchor.
@@ -84,5 +84,5 @@ module TrackPlan
     relation see(item: item, target: string).
   DL
 
-  EXTENSION = Track::Extension.new(rules: RULES, statements: method(:statements), findings: method(:findings))
+  EXTENSION = Track::Extension.new(rules: RULES, statements: { criterion: method(:criterion_rows) }, findings: method(:findings))
 end

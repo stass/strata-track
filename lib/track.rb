@@ -23,14 +23,15 @@ module Track
 
   # What a project adds to the tracker (README.md, "The extension
   # point"): rules, a String of Strata rules text such as a relation's
-  # declaration; statements, called with the project root, giving Strata
-  # statements (built with Track.fact) that enter the program beside the
-  # rules, so no facts file may state their relations; and findings,
-  # called with the checked model and the root, giving one line per
-  # finding of the project's own checks. A refusal in either callable is
-  # raised as Track::Error.
+  # declaration; statements, a Hash from each relation the project owns
+  # to a callable that, given the project root, returns that relation's
+  # rows as Hashes of column values, which enter the program beside the
+  # rules, so no facts file may state an owned relation, whether or not
+  # it has rows; and findings, called with the checked model and the
+  # root, giving one line per finding of the project's own checks. A
+  # refusal in any callable is raised as Track::Error.
   Extension = Data.define(:rules, :statements, :findings) do
-    def initialize(rules: "", statements: ->(_root) { [] }, findings: ->(_model, _root) { [] }) = super
+    def initialize(rules: "", statements: {}.freeze, findings: ->(_model, _root) { [] }) = super
   end
   NONE = Extension.new
 
@@ -52,10 +53,13 @@ module Track
   # file named after it, else Track::Error.
   def check(root:, facts: FACTS, extension: NONE)
     program = Strata.program(files: [RULES], text: [extension.rules], name: "(extension)",
-                             statements: extension.statements.call(root))
+                             statements: owned(extension.statements, root))
+    unknown = extension.statements.keys - program.relations.keys
+    raise Error, "the extension owns #{unknown.map { escape(_1.to_s) }.join(', ')}, which no rule declares" unless unknown.empty?
+
     files = sources(root, facts)
     database = Strata.database(program, text: files.map(&:text), name: files.map(&:name))
-    placed = misplaced(database, files)
+    placed = misplaced(database, files, owned: extension.statements.keys)
     raise Error, placed.join("\n") unless placed.empty?
 
     model = database.check!
@@ -117,13 +121,14 @@ module Track
   end
   private_class_method :opened
 
-  # The Strata statement that states one row: Track.fact(:criterion, id: "beta", milestone: "1.0").
+  # The Strata statement that states one row: fact(:criterion, id: "beta", milestone: "1.0").
   def fact(relation, **columns)
     args = columns.map do |column, value|
       Strata::Syntax::Arg.new(column:, value: Strata::Syntax::Const.new(value:, base: nil, at: nil), at: nil)
     end
     Strata::Syntax::Fact.new(atom: Strata::Syntax::Atom.new(relation:, args:, at: nil), at: nil)
   end
+  private_class_method :fact
 
   # Text as one printable line: every unsafe character becomes <U+XXXX>,
   # every byte of invalid UTF-8 <0xXX>.
@@ -178,17 +183,17 @@ module Track
 
   # The placement check: each row stated where it does not belong, one
   # line each. A facts file states no row of a relation the rules state
-  # or derive, track.dl's or an extension's, so no facts file can invent
-  # a severity, a derived row or a criterion an extension reads from the
-  # project's plan. Every row of an item (the item itself, or a row
-  # whose item column names it) must be stated in that item's file, and
-  # every row of an item's file must be that item's, so the file named
-  # after an item holds the item and nothing else; and an item's file
-  # that states no item. A misplaced row names the file it belongs in:
-  # the item's own file where one states it, else AREA/ID.dl. The rules
-  # cannot see which file a row came from, so check runs this over the
-  # database before them.
-  def misplaced(database, files)
+  # or derive, track.dl's or an extension's, or an extension owns, so no
+  # facts file can invent a severity, a derived row or a criterion an
+  # extension reads from the project's plan. Every row of an item (the
+  # item itself, or a row whose item column names it) must be stated in
+  # that item's file, and every row of an item's file must be that
+  # item's, so the file named after an item holds the item and nothing
+  # else; and an item's file that states no item. A misplaced row names
+  # the file it belongs in: the item's own file where one states it,
+  # else AREA/ID.dl. The rules cannot see which file a row came from, so
+  # check runs this over the database before them.
+  def misplaced(database, files, owned:)
     owners = database.program.relations.transform_values { _1.column_names.index(_1.name == :item ? :id : :item) }
     first = database.program.sources.size
     stated = database.stated.filter_map { |row| [row, files.fetch(row.at.source - first)] if row.at.source >= first }
@@ -196,6 +201,7 @@ module Track
     home = homes.to_h { [_1.item, _1.name] }
     fixed = ruled(database.program)
     rows = stated.filter_map do |row, file|
+      next "#{file.name}:#{row.at.line}: a facts file may not state #{row.relation}, which the extension owns" if owned.include?(row.relation)
       next "#{file.name}:#{row.at.line}: a facts file may not state #{row.relation}, which the rules state or derive" if fixed.include?(row.relation)
 
       index = owners.fetch(row.relation)
@@ -209,6 +215,27 @@ module Track
     end
     rows + (files.select(&:item) - homes).map { "#{_1.name}: states no item #{escape(_1.item)}" }
   end
+
+  # The statements of an extension's owned relations: one per row its
+  # callables return for the project, each row a Hash of column values
+  # keyed by column name. A statements value of another shape is the
+  # project's own mistake, refused here with what is wrong.
+  def owned(statements, root)
+    shaped = statements.is_a?(Hash) && statements.all? { |relation, rows_of| relation.is_a?(Symbol) && rows_of.respond_to?(:call) }
+    raise Error, "the extension's statements are no Hash from relation names (Symbols) to callables" unless shaped
+
+    statements.flat_map do |relation, rows_of|
+      rows = rows_of.call(root)
+      raise Error, "the extension's #{relation} rows are no Array" unless rows.is_a?(Array)
+
+      rows.map do |row|
+        raise Error, "the extension's #{relation} row is no Hash from column names (Symbols): #{row.inspect}" unless row.is_a?(Hash) && row.keys.all?(Symbol)
+
+        fact(relation, **row)
+      end
+    end
+  end
+  private_class_method :owned
 
   # The relations the program's rules sources state rows of or its rules
   # derive: track.dl's closed sets and views, and an extension's rows.

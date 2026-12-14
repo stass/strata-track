@@ -243,6 +243,23 @@ class TrackTest < Minitest::Test
     FileUtils.remove_entry(outside)
   end
 
+  def test_an_extension_owns_only_declared_relations
+    unknown = Track::Extension.new(statements: { goal: ->(_root) { [] } })
+    assert_equal [1, "", "the extension owns goal, which no rule declares\n"],
+                 run_command([], {}, extension: unknown)
+    shapes = {
+      ->(_root) { [] } => "the extension's statements are no Hash from relation names (Symbols) to callables",
+      { "tag_name" => ->(_root) { [] } } => "the extension's statements are no Hash from relation names (Symbols) to callables",
+      { tag_name: [] } => "the extension's statements are no Hash from relation names (Symbols) to callables",
+      { tag_name: ->(_root) { nil } } => "the extension's tag_name rows are no Array",
+      { tag_name: ->(_root) { ["bug"] } } => "the extension's tag_name row is no Hash from column names (Symbols): \"bug\"",
+      { tag_name: ->(_root) { [{ "name" => :bug }] } } => "the extension's tag_name row is no Hash from column names (Symbols): #{{ "name" => :bug }.inspect}"
+    }
+    shapes.each do |statements, message|
+      assert_equal [1, "", "#{message}\n"], run_command([], {}, extension: Track::Extension.new(statements:))
+    end
+  end
+
   def test_dot_files_are_skipped_and_extension_findings_escaped_whole
     forging = Track::Extension.new(findings: ->(_model, _root) { ["one\nforged: line"] })
     status, _, err = run_command([], { "a.dl" => item(:a) }, extension: forging)
@@ -328,7 +345,7 @@ class TrackTest < Minitest::Test
     misplaced.each do |facts, lines|
       files = facts.sort.map { |name, text| Track::Source.new(name: "track/#{name}", text:, item: name.include?("/") ? File.basename(name, ".dl") : nil) }
       database = Strata.database(Strata.program(files: [Track::RULES]), text: files.map(&:text), name: files.map(&:name))
-      assert_equal lines, Track.misplaced(database, files)
+      assert_equal lines, Track.misplaced(database, files, owned: [])
       database.check!
     end
   end
@@ -431,7 +448,10 @@ class TrackTest < Minitest::Test
   def test_the_extension
     assert_equal %w[doom wifi], plan_check({}).rows(:criterion).map(&:id).sort
     refused = ->(facts, **options) { assert_raises(Track::Error) { plan_check(facts, **options) }.message }
-    assert_match(/a facts file may not state criterion, which the rules state or derive/, refused.({ "a.dl" => "criterion(id: \"x\", milestone: \"0.2\").\n" }))
+    assert_match(/a facts file may not state criterion, which the extension owns/, refused.({ "a.dl" => "criterion(id: \"x\", milestone: \"0.2\").\n" }))
+    # An owned relation stays the extension's with no row from the plan.
+    assert_match(/a facts file may not state criterion, which the extension owns/,
+                 refused.({ "a.dl" => "criterion(id: \"x\", milestone: \"0.2\").\n" }, plan: "# Plan\n"))
     assert_equal "docs/plan.md:7: an exit criterion without a keyword in a list that has them",
                  refused.({}, plan: PLAN.sub("**doom.** ", ""))
     assert_equal "track: nowhere.md is not a regular file of the project (see of a)",
